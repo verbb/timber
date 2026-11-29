@@ -37,7 +37,8 @@ class LogsController extends Controller
         $settings = Timber::$plugin->getSettings();
         $socketPort = $settings->socketPort;
 
-        new Server();
+        // The event transport is shared only by local workers.
+        new Server('127.0.0.1');
         $io = new SocketIO($socketPort);
 
         $io->on('workerStart', function() use ($io) {
@@ -68,7 +69,7 @@ class LogsController extends Controller
         // Add event triggers for each task to process the log content and ping the update
         // to our event emitter to pass to the front-end with socket.io.
         foreach ($pool->getAll() as $run) {
-            $run->addListener(RunEvent::UPDATED, function (RunEvent $event) {
+            $run->addListener(RunEvent::UPDATED, function(RunEvent $event) {
                 try {
                     $run = $event->getRun();
                     $file = $run->getTags()['file'];
