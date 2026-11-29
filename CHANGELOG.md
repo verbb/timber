@@ -4,6 +4,7 @@
 
 ### Fixed
 - Fixed a high-severity object injection vulnerability.
+- Fixed a high-severity access control vulnerability.
 
 ## 1.0.4 - 2025-07-18
 

@@ -25,6 +25,7 @@ class LogsController extends Controller
     {
         $this->requireCpRequest();
         $this->requirePostRequest();
+        $this->requirePermission('utility:timber-logs');
 
         $logFile = $this->request->getRequiredParam('file');
         $orderBy = $this->request->getParam('orderBy');
@@ -34,7 +35,9 @@ class LogsController extends Controller
         $levels = $this->request->getParam('levels');
         $categories = $this->request->getParam('categories');
 
-        if (!str_ends_with($logFile, '.log')) {
+        $logFile = $this->_resolveLogFile($logFile);
+
+        if ($logFile === null) {
             return $this->asFailure(Craft::t('timber', 'Invalid file.'));
         }
 
@@ -121,10 +124,11 @@ class LogsController extends Controller
     {
         $this->requireCpRequest();
         $this->requirePostRequest();
+        $this->requirePermission('utility:timber-logs');
 
-        $logFile = $this->request->getRequiredParam('file');
+        $logFile = $this->_resolveLogFile($this->request->getRequiredParam('file'));
 
-        if (!$logFile) {
+        if ($logFile === null) {
             throw new BadRequestHttpException(Craft::t('timber', 'The log file you’re trying to download does not exist.'));
         }
 
@@ -146,6 +150,7 @@ class LogsController extends Controller
     {
         $this->requireCpRequest();
         $this->requirePostRequest();
+        $this->requirePermission('utility:timber-logs');
 
         $currentUser = static::currentUser();
 
@@ -181,10 +186,11 @@ class LogsController extends Controller
     {
         $this->requireCpRequest();
         $this->requirePostRequest();
+        $this->requirePermission('utility:timber-logs');
 
-        $logFile = $this->request->getRequiredParam('file');
+        $logFile = $this->_resolveLogFile($this->request->getRequiredParam('file'));
 
-        if (!$logFile) {
+        if ($logFile === null) {
             throw new BadRequestHttpException(Craft::t('timber', 'The log file you’re trying to delete does not exist.'));
         }
 
@@ -205,6 +211,7 @@ class LogsController extends Controller
     {
         $this->requireCpRequest();
         $this->requirePostRequest();
+        $this->requirePermission('utility:timber-logs');
 
         $currentUser = static::currentUser();
 
@@ -223,5 +230,35 @@ class LogsController extends Controller
         ]);
 
         return $this->asJson(['success' => true]);
+    }
+
+
+    // Private Methods
+    // =========================================================================
+
+    /**
+     * Return the submitted path only when it is one of the log files the utility lists.
+     *
+     * Paths are compared after `realpath()`, so `..` segments and symlinks can only reach
+     * files the utility already lists from `@storage/logs`. The listed path is returned so
+     * parsing and caching behave exactly as they do for files picked in the utility.
+     */
+    private function _resolveLogFile(mixed $path): ?string
+    {
+        if (!is_string($path) || $path === '' || ($realPath = realpath($path)) === false) {
+            return null;
+        }
+
+        $logFiles = FileHelper::findFiles(Craft::getAlias('@storage/logs'), [
+            'only' => ['*.log'],
+        ]);
+
+        foreach ($logFiles as $logFile) {
+            if (realpath($logFile) === $realPath && is_file($realPath)) {
+                return $logFile;
+            }
+        }
+
+        return null;
     }
 }
