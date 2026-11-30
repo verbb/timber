@@ -1,0 +1,328 @@
+<?php
+
+declare(strict_types=1);
+
+use craft\mcp\CapabilityDiscovery;
+use craft\services\Mcp;
+use Mcp\Exception\ToolCallException;
+use Tests\Support\AdminUser;
+use Tests\Support\NonAdminUser;
+use verbb\timber\Timber;
+use verbb\timber\helpers\LogFiles;
+use verbb\timber\integrations\LogMcpTools;
+
+uses()->group('mcp');
+
+beforeEach(function() {
+    if (!class_exists(Mcp::class)) {
+        $this->markTestSkipped('Craft’s MCP server needs Craft 5.12 or later.');
+    }
+
+    $this->logsDir = Craft::getAlias('@storage/logs');
+    $this->source = 'mcp' . bin2hex(random_bytes(4));
+    $this->written = [];
+    $this->settings = clone Timber::$plugin->getSettings();
+    $this->disabledUtilities = Craft::$app->getConfig()->getGeneral()->disabledUtilities;
+
+    $this->write = function(string $name, string $contents, ?int $modified = null): string {
+        $path = $this->logsDir . '/' . $name;
+        file_put_contents($path, $contents);
+        touch($path, $modified ?? time() - 60);
+        $this->written[] = $path;
+        (new ReflectionProperty(LogFiles::class, 'allFiles'))->setValue(null, null);
+
+        return $path;
+    };
+
+    $this->tools = fn(): LogMcpTools => Craft::$app->get('mcp')->getCapabilityContainer()->get(LogMcpTools::class);
+    $this->messages = fn(array $result): array => array_column($result['entries'], 'message');
+
+    AdminUser::login();
+});
+
+afterEach(function() {
+    foreach ($this->written ?? [] as $path) {
+        @unlink($path);
+    }
+
+    if (isset($this->settings)) {
+        Timber::$plugin->setSettings($this->settings->toArray());
+        Craft::$app->getConfig()->getGeneral()->disabledUtilities = $this->disabledUtilities;
+    }
+
+    (new ReflectionProperty(LogFiles::class, 'allFiles'))->setValue(null, null);
+});
+
+it('offers the log tools only to admins with admin access, over HTTP and stdio', function() {
+    $mcp = Craft::$app->get('mcp');
+    $original = $mcp->tokenScopes;
+    $discovery = new CapabilityDiscovery(Craft::$app->getConfig()->getGeneral(), $mcp->getCapabilityRegistry());
+    $names = ['timber_logs_list', 'timber_logs_search'];
+
+    try {
+        $mcp->tokenScopes = [Mcp::SCOPE_ADMIN];
+        expect($discovery->discover(CRAFT_BASE_PATH, [])->getTools())->toHaveKeys($names)
+            ->and($discovery->discoverStdio(CRAFT_BASE_PATH, [])->getTools())->toHaveKeys($names);
+
+        foreach ($names as $name) {
+            expect($discovery->discover(CRAFT_BASE_PATH, [])->getTools()[$name]->tool->annotations->readOnlyHint)->toBeTrue();
+        }
+
+        // A read-only or read-write connection doesn't carry admin access.
+        $mcp->tokenScopes = [Mcp::SCOPE_READ, Mcp::SCOPE_WRITE];
+        expect($discovery->discover(CRAFT_BASE_PATH, [])->getTools())->not->toHaveKeys($names);
+
+        $mcp->tokenScopes = [Mcp::SCOPE_ADMIN];
+        NonAdminUser::login();
+        expect($discovery->discover(CRAFT_BASE_PATH, [])->getTools())->not->toHaveKeys($names)
+            ->and($discovery->discoverStdio(CRAFT_BASE_PATH, [])->getTools())->not->toHaveKeys($names)
+            ->and($discovery->discoverPublic(CRAFT_BASE_PATH, [])->getTools())->not->toHaveKeys($names);
+    } finally {
+        $mcp->tokenScopes = $original;
+    }
+});
+
+it('refuses direct calls from users who aren’t admins', function() {
+    NonAdminUser::login();
+
+    ($this->tools)()->listLogs();
+})->throws(ToolCallException::class, 'Only admins');
+
+it('refuses calls when the Logs utility is disabled', function() {
+    Craft::$app->getConfig()->getGeneral()->disabledUtilities = ['timber-logs'];
+
+    ($this->tools)()->listLogs();
+})->throws(ToolCallException::class, 'utility is disabled');
+
+it('lists log files by source, newest first, without absolute paths', function() {
+    ($this->write)("{$this->source}-2026-11-29.log", "2026-11-29 10:00:00 [web.INFO] [app] Older\n", time() - 7200);
+    ($this->write)("{$this->source}-2026-11-30.log", "2026-11-30 10:00:00 [web.INFO] [app] Newer\n", time() - 60);
+
+    $sources = array_column(($this->tools)()->listLogs()['sources'], null, 'source');
+    $files = $sources[$this->source]['files'];
+
+    expect(array_column($files, 'file'))->toBe(["{$this->source}-2026-11-30.log", "{$this->source}-2026-11-29.log"])
+        ->and($files[0])->toHaveKeys(['id', 'size', 'modified', 'compressed'])
+        ->and(json_encode($sources, JSON_UNESCAPED_SLASHES))->not->toContain($this->logsDir);
+});
+
+it('follows Timber’s excluded log files setting', function() {
+    ($this->write)("{$this->source}.log", "2026-11-30 10:00:00 [web.INFO] [app] Hidden\n");
+    Timber::$plugin->setSettings(['excludedLogFiles' => [$this->source]]);
+
+    expect(array_column(($this->tools)()->listLogs()['sources'], 'source'))->not->toContain($this->source);
+
+    ($this->tools)()->searchLogs(source: $this->source);
+})->throws(ToolCallException::class, 'No log source');
+
+it('filters entries by level, category, text and date range', function() {
+    ($this->write)("{$this->source}.log", implode("\n", [
+        '2026-11-30 09:00:00 [web.INFO] [application] Started request',
+        '2026-11-30 10:00:00 [web.ERROR] [craft\web\Application::handleRequest] Template not found',
+        '2026-11-30 11:00:00 [web.WARNING] [craft\elements\Entry] Slow query',
+        '2026-11-30 12:00:00 [web.ERROR] [application] Queue job failed',
+        '2026-12-01 08:00:00 [web.ERROR] [application] Next day failure',
+    ]) . "\n");
+
+    $search = fn(array $args) => ($this->tools)()->searchLogs(...['file' => "{$this->source}.log", ...$args]);
+
+    expect(($this->messages)($search(['levels' => ['error']])))->toBe(['Next day failure', 'Queue job failed', 'Template not found'])
+        ->and(($this->messages)($search(['categories' => ['craft\*']])))->toBe(['Slow query', 'Template not found'])
+        ->and(($this->messages)($search(['categories' => ['APPLICATION'], 'levels' => ['info']])))->toBe(['Started request'])
+        ->and(($this->messages)($search(['query' => 'QUEUE'])))->toBe(['Queue job failed'])
+        ->and(($this->messages)($search(['from' => '2026-11-30 10:30:00', 'to' => '2026-11-30'])))->toBe(['Queue job failed', 'Slow query'])
+        ->and(($this->messages)($search(['order' => 'oldest', 'limit' => 2])))->toBe(['Started request', 'Template not found']);
+
+    $result = $search(['to' => '2026-11-30', 'levels' => ['error']]);
+
+    // Facets count every entry in range, so the client can see which other levels exist.
+    expect($result['levels'])->toBe([
+        ['level' => 'ERROR', 'count' => 2],
+        ['level' => 'INFO', 'count' => 1],
+        ['level' => 'WARNING', 'count' => 1],
+    ])->and($result['entries'][0])->toMatchArray([
+        'file' => "{$this->source}.log",
+        'datetime' => '2026-11-30 12:00:00',
+        'level' => 'ERROR',
+        'category' => 'application',
+        'channel' => 'web',
+        'messageTruncated' => false,
+    ]);
+});
+
+it('pages results and says when they were cut off', function() {
+    $lines = [];
+
+    for ($i = 1; $i <= 7; $i++) {
+        $lines[] = "2026-11-30 10:00:0{$i} [web.INFO] [app] Entry {$i}";
+    }
+
+    ($this->write)("{$this->source}.log", implode("\n", $lines) . "\n");
+
+    $first = ($this->tools)()->searchLogs(file: "{$this->source}.log", limit: 3);
+    $last = ($this->tools)()->searchLogs(file: "{$this->source}.log", limit: 3, offset: 6);
+
+    expect(($this->messages)($first))->toBe(['Entry 7', 'Entry 6', 'Entry 5'])
+        ->and($first)->toMatchArray(['total' => 7, 'truncated' => true, 'nextOffset' => 3])
+        ->and(($this->messages)($last))->toBe(['Entry 1'])
+        ->and($last)->toMatchArray(['truncated' => false, 'nextOffset' => null]);
+});
+
+it('shortens long messages and stops before a response gets too large', function() {
+    $long = str_repeat('x', 30000);
+    ($this->write)("{$this->source}.log", implode("\n", array_map(
+        fn(int $i) => "2026-11-30 10:00:0{$i} [web.INFO] [app] {$long}",
+        range(1, 8),
+    )) . "\n");
+
+    $short = ($this->tools)()->searchLogs(file: "{$this->source}.log", limit: 1, messageLength: 500);
+
+    expect(mb_strlen($short['entries'][0]['message']))->toBe(500)
+        ->and($short['entries'][0]['messageTruncated'])->toBeTrue();
+
+    $full = ($this->tools)()->searchLogs(file: "{$this->source}.log", limit: 8, messageLength: 20000);
+
+    expect(count($full['entries']))->toBe(5)
+        ->and($full)->toMatchArray(['total' => 8, 'truncated' => true, 'nextOffset' => 5]);
+});
+
+it('searches the newest files of a source together', function() {
+    ($this->write)("{$this->source}-2026-11-28.log", "2026-11-28 10:00:00 [web.ERROR] [app] Oldest\n", time() - 10800);
+    ($this->write)("{$this->source}-2026-11-29.log", "2026-11-29 10:00:00 [web.ERROR] [app] Middle\n", time() - 7200);
+    ($this->write)("{$this->source}-2026-11-30.log", "2026-11-30 10:00:00 [web.ERROR] [app] Newest\n", time() - 60);
+
+    $result = ($this->tools)()->searchLogs(source: $this->source);
+
+    expect(($this->messages)($result))->toBe(['Newest', 'Middle', 'Oldest'])
+        ->and(array_column($result['files'], 'file'))->toBe([
+            "{$this->source}-2026-11-30.log",
+            "{$this->source}-2026-11-29.log",
+            "{$this->source}-2026-11-28.log",
+        ])
+        ->and($result['filesNotSearched'])->toBe([]);
+
+    // A file last modified before the range starts is skipped without reading it.
+    $recent = ($this->tools)()->searchLogs(source: $this->source, from: '@' . (time() - 3600));
+
+    expect(array_column($recent['files'], 'file'))->toBe(["{$this->source}-2026-11-30.log"]);
+});
+
+it('masks sensitive values in log messages', function() {
+    $_SERVER['TIMBER_MCP_TEST_API_KEY'] = 'sk-live-0123456789';
+
+    ($this->write)("{$this->source}.log", implode("\n", [
+        '2026-11-30 10:00:01 [web.INFO] [app] Payload {"apiKey":"abc123secret","name":"Visible"}',
+        "2026-11-30 10:00:02 [web.INFO] [app] \$_POST = ['password' => 'hunter2', 'title' => 'Visible']",
+        '2026-11-30 10:00:03 [web.INFO] [app] Request https://example.test/hook?token=t0k3nvalue&page=2',
+        '2026-11-30 10:00:04 [web.INFO] [app] Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload',
+        '2026-11-30 10:00:05 [web.INFO] [app] Connecting to mysql://craft:dbpa55word@db:3306/craft',
+        '2026-11-30 10:00:06 [web.INFO] [app] Provider rejected sk-live-0123456789 for this request',
+        "2026-11-30 10:00:07 [web.INFO] [app] Array\n(\n    [client_secret] => s3cr3t-value\n    [CraftSessionId] => abcdef123456\n    [handle] => visible\n)",
+        '2026-11-30 10:00:08 [web.INFO] [app] Header X-Api-Key: header-secret-value sent',
+    ]) . "\n");
+
+    $result = ($this->tools)()->searchLogs(file: "{$this->source}.log", order: 'oldest');
+    $output = implode("\n", ($this->messages)($result));
+
+    foreach (['abc123secret', 'hunter2', 't0k3nvalue', 'eyJhbGciOiJIUzI1NiJ9', 'dbpa55word', 'sk-live-0123456789', 's3cr3t-value', 'abcdef123456', 'header-secret-value'] as $secret) {
+        expect($output)->not->toContain($secret);
+    }
+
+    expect($result['entries'][0]['message'])->toBe('Payload {"apiKey":"' . str_repeat('•', strlen('abc123secret')) . '","name":"Visible"}')
+        ->and($result['entries'][1]['message'])->toContain("'title' => 'Visible'")
+        ->and($result['entries'][2]['message'])->toContain('&page=2')
+        ->and($result['entries'][4]['message'])->toContain('mysql://craft:')
+        ->and($result['entries'][6]['message'])->toContain('[handle] => visible');
+
+    // Searching for a masked value finds nothing, so a search can't confirm a secret.
+    expect(($this->tools)()->searchLogs(file: "{$this->source}.log", query: 'hunter2')['total'])->toBe(0);
+});
+
+it('lists and searches logs over the mcp/serve stdio server', function() {
+    ($this->write)("{$this->source}.log", "2026-11-30 10:00:00 [web.ERROR] [app] Payment failed for password=stdio-secret-value\n");
+    $admin = AdminUser::findAdmin();
+
+    $process = proc_open(
+        [PHP_BINARY, dirname(__DIR__) . '/runtime/craft.php', 'mcp/serve', '--user=' . $admin->id],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+    );
+
+    expect($process)->toBeResource();
+
+    $id = 0;
+    $output = '';
+
+    // Send a request and wait for its response, as a client would.
+    $send = function(string $method, ?array $params = null) use ($pipes, &$id, &$output): ?array {
+        $request = ['jsonrpc' => '2.0', 'id' => ++$id, 'method' => $method];
+
+        if ($params !== null) {
+            $request['params'] = $params;
+        }
+
+        fwrite($pipes[0], json_encode($request) . "\n");
+        $deadline = microtime(true) + 60;
+
+        while (microtime(true) < $deadline && ($line = fgets($pipes[1])) !== false) {
+            $output .= $line;
+            $message = json_decode($line, true);
+
+            if (($message['id'] ?? null) === $id) {
+                return $message;
+            }
+        }
+
+        return null;
+    };
+
+    try {
+        $initialized = $send('initialize', [
+            'protocolVersion' => '2025-06-18',
+            'capabilities' => (object)[],
+            'clientInfo' => ['name' => 'timber-tests', 'version' => '1.0.0'],
+        ]);
+        fwrite($pipes[0], json_encode(['jsonrpc' => '2.0', 'method' => 'notifications/initialized']) . "\n");
+
+        // Craft lists its tools 20 at a time.
+        $toolNames = [];
+        $cursor = null;
+
+        do {
+            $page = $send('tools/list', $cursor !== null ? ['cursor' => $cursor] : null);
+            $toolNames = [...$toolNames, ...array_column($page['result']['tools'] ?? [], 'name')];
+            $cursor = $page['result']['nextCursor'] ?? null;
+        } while ($cursor !== null && count($toolNames) < 500);
+
+        $called = $send('tools/call', [
+            'name' => 'timber_logs_search',
+            'arguments' => ['file' => "{$this->source}.log", 'levels' => ['error']],
+        ]);
+    } finally {
+        fclose($pipes[0]);
+        $errors = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
+    }
+
+    expect($initialized)->not->toBeNull("No response from mcp/serve.\n{$output}\n{$errors}")
+        ->and($called)->not->toBeNull("No tool result from mcp/serve.\n{$output}\n{$errors}");
+
+    $result = $called['result']['structuredContent'] ?? json_decode($called['result']['content'][0]['text'], true);
+
+    expect($toolNames)->toContain('timber_logs_list', 'timber_logs_search')
+        ->and($called['result']['isError'] ?? false)->toBeFalse()
+        ->and($result['entries'][0]['message'])->toBe('Payment failed for password=' . str_repeat('•', strlen('stdio-secret-value')))
+        ->and(json_encode($called))->not->toContain('stdio-secret-value');
+});
+
+it('rejects unknown files and invalid arguments', function(array $args, string $message) {
+    expect(fn() => ($this->tools)()->searchLogs(...$args))->toThrow(ToolCallException::class, $message);
+})->with([
+    'no file or source' => [[], 'Provide either a file or a source'],
+    'both file and source' => [['file' => 'web.log', 'source' => 'web'], 'Provide either a file or a source'],
+    'unknown file' => [['file' => '../../config/general.php'], 'No log file'],
+    'invalid date' => [['source' => 'web', 'from' => 'not a date'], 'Couldn’t read the from time'],
+    'invalid order' => [['source' => 'web', 'order' => 'random'], 'Order must be'],
+]);

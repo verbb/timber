@@ -3,6 +3,7 @@ namespace verbb\timber;
 
 use verbb\timber\base\PluginTrait;
 use verbb\timber\helpers\LogFiles;
+use verbb\timber\integrations\LogMcpTools;
 use verbb\timber\models\Settings;
 use verbb\timber\utilities\LogUtility;
 
@@ -13,6 +14,7 @@ use craft\events\RegisterComponentTypesEvent;
 use craft\events\RegisterUrlRulesEvent;
 use craft\events\RegisterUserPermissionsEvent;
 use craft\helpers\UrlHelper;
+use craft\services\Mcp;
 use craft\services\UserPermissions;
 use craft\services\Utilities;
 use craft\web\UrlManager;
@@ -51,6 +53,8 @@ class Timber extends Plugin
         if (Craft::$app->edition !== CmsEdition::Solo) {
             $this->_registerPermissions();
         }
+
+        $this->_registerMcpSupport();
     }
 
     public function getSettingsResponse(): mixed
@@ -110,5 +114,16 @@ class Timber extends Plugin
                 ],
             ];
         });
+    }
+
+    private function _registerMcpSupport(): void
+    {
+        // Craft's MCP server arrived in 5.12, after Timber's minimum Craft version. Registering for console
+        // requests too makes the tools available over the local `mcp/serve` server.
+        if (class_exists(Mcp::class)) {
+            Event::on(Mcp::class, Mcp::EVENT_REGISTER_CAPABILITY_TYPES, function(RegisterComponentTypesEvent $event) {
+                $event->types[] = LogMcpTools::class;
+            });
+        }
     }
 }
