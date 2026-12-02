@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.2.0 - 2026-12-02
 
 ### Added
 - Added support for Craft’s MCP server (Craft 5.12+): admins can list log files and search or read log entries by level, category, date range and text with `timber_logs_list` and `timber_logs_search`, with sensitive values masked. See the [MCP docs](https://verbb.io/craft-plugins/timber/docs/v2/integrations/mcp).
