@@ -31,6 +31,7 @@
 - Fix **Download all logs** showing a blank server error, without naming the file, when one of the logs can’t be read.
 - Fix **Download all logs** running out of time on large sets of logs and leaving temporary copies behind.
 - Fix sorting a large log by message running out of memory.
+- Fix job IDs in queue worker output showing as log levels.
 
 ## 2.2.0 - 2026-12-02
 

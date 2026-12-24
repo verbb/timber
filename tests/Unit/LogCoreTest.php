@@ -44,6 +44,13 @@ describe('LogParser', function() {
         expect($entry['message'])->toBe("Ordinary web error\n");
     })->with(['127.0.0.1', '::1', '-']);
 
+    it('keeps the job ID in queue worker output', function() {
+        $entry = LogParser::parseEntry("2026-12-24 01:25:04 [11] Sending notification (attempt: 1, pid: 43756) - Started\n", '/storage/logs/queue-worker.log');
+        expect($entry['datetime'])->toBe('2026-12-24 01:25:04')
+            ->and($entry['level'])->toBeNull()
+            ->and($entry['message'])->toBe("[11] Sending notification (attempt: 1, pid: 43756) - Started\n");
+    });
+
     it('parses common Craft and third-party formats', function() {
         $defaultLog = '/storage/logs/web-2026-08-19.log';
 
