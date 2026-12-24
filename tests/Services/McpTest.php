@@ -471,3 +471,17 @@ it('includes the whole day for a to date that has no midnight', function() {
         date_default_timezone_set($timeZone);
     }
 });
+
+it('masks known secrets that contain one another', function() {
+    putenv('TIMBER_TEST_SHORT_KEY=abcdefgh1234');
+    putenv('TIMBER_TEST_LONG_KEY=xyz-abcdefgh1234-xyz');
+    ($this->write)("{$this->source}.log", "2026-11-30 10:00:00 [web.INFO] [app] Long xyz-abcdefgh1234-xyz and short abcdefgh1234 end\n");
+
+    try {
+        expect(($this->messages)(($this->tools)()->searchLogs(file: "{$this->source}.log")))
+            ->toBe(['Long ' . str_repeat('•', 20) . ' and short ' . str_repeat('•', 12) . ' end']);
+    } finally {
+        putenv('TIMBER_TEST_SHORT_KEY');
+        putenv('TIMBER_TEST_LONG_KEY');
+    }
+});

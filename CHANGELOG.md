@@ -25,6 +25,7 @@
 - Fix a link such as `current.log` changing which permissions and included or excluded log files setting apply to the log it points to.
 - Fix logs that logrotate rotates hourly, such as `web.log-2026122415`, not being listed.
 - Fix `timber/logs/watch` leaving its `tail` processes running after it’s stopped on macOS.
+- Fix MCP text searches being several times slower when an environment variable holds a long secret, such as a private key.
 
 ## 2.2.0 - 2026-12-02
 

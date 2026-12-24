@@ -407,7 +407,8 @@ class LogMcpTools
         $secrets = $this->_knownSecrets();
 
         if ($secrets !== []) {
-            $text = strtr($text, $secrets);
+            // strtr() tries every length up to the longest secret, which is slow with a private key among them.
+            $text = str_replace(array_keys($secrets), $secrets, $text);
         }
 
         // Authorization and cookie headers: mask the rest of the line, as schemes like Bearer come before the credential.
@@ -537,6 +538,9 @@ class LogMcpTools
                 $secrets[$value] = $this->_mask($value);
             }
         }
+
+        // Replace the longest first, in case one secret contains another.
+        uksort($secrets, static fn(int|string $a, int|string $b): int => strlen((string)$b) <=> strlen((string)$a));
 
         return $this->_knownSecrets = $secrets;
     }
