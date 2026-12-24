@@ -27,6 +27,7 @@
 - Fix `timber/logs/watch` leaving its `tail` processes running after it’s stopped on macOS.
 - Fix MCP text searches being several times slower when an environment variable holds a long secret, such as a private key.
 - Fix the log viewer showing one entry per page when the pagination limit was set to 0 before upgrading.
+- Fix the settings page not saying why it can’t save when the WebSocket port is invalid and real-time updates are off.
 
 ## 2.2.0 - 2026-12-02
 
