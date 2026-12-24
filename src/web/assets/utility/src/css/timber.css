@@ -585,6 +585,16 @@
     max-width: 1px;
 }
 
+/* Dates and categories read left to right in every control panel language. Messages follow their own language. */
+.ti-tbody-cell.col-datetime,
+.ti-category-cell {
+    direction: ltr;
+}
+
+.ti-tbody-detail-row .log-detail {
+    text-align: start;
+}
+
 .ti-category-cell {
     display: block;
     overflow: hidden;
