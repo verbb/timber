@@ -3,7 +3,6 @@ namespace verbb\timber\integrations;
 
 use verbb\timber\Timber;
 use verbb\timber\helpers\LogFiles;
-use verbb\timber\models\Settings;
 use verbb\timber\utilities\LogUtility;
 
 use Craft;
@@ -40,6 +39,8 @@ class LogMcpTools
     private const MAX_RESPONSE_CHARACTERS = 100_000;
     private const MAX_SOURCE_FILES = 10;
     private const MAX_CATEGORY_FACETS = 50;
+    private const MERGE_BATCH = 1000;
+    private const MAX_PAIR_DEPTH = 20;
     private const MIN_SECRET_LENGTH = 6;
 
     // Matches Service::MAX_PARSED_ENTRIES, the point where a parse stops keeping older entries.
@@ -142,15 +143,19 @@ class LogMcpTools
 
         [$files, $notSearched] = $this->_searchFiles($file, $source, $fromTime, $newestFirst);
 
-        $entries = [];
+        // One file is already in order. Several can cover the same period, so their entries are merged by time.
+        $merging = count($files) > 1;
+        $pageEnd = $offset + $limit;
+        $matches = [];
         $searched = [];
         $levelCounts = [];
         $categoryCounts = [];
         $total = 0;
-        $characters = 0;
-        $sizeLimited = false;
 
         foreach ($files as $logFile) {
+            // Release the previous file's entries first, so a source search needs no more memory than its largest file.
+            $logs = null;
+
             try {
                 $logs = Timber::$plugin->getService()->getLogs($logFile['path'], true)->all();
             } catch (RuntimeException) {
@@ -169,20 +174,16 @@ class LogMcpTools
                 $logs = array_reverse($logs);
             }
 
-            foreach ($logs as $log) {
+            $times = $merging ? $this->_sortTimes($logs, $logFile['modified']) : [];
+
+            foreach ($logs as $index => $log) {
                 if (($fromTime !== null || $toTime !== null) && !$this->_inRange($log['datetime'] ?? null, $fromTime, $toTime)) {
                     continue;
                 }
 
                 // Search the masked text, so a search can't be used to confirm a secret.
-                $message = null;
-
-                if ($query !== null) {
-                    $message = $this->_message($log);
-
-                    if (mb_stripos($message, $query) === false) {
-                        continue;
-                    }
+                if ($query !== null && mb_stripos($this->_message($log), $query) === false) {
+                    continue;
                 }
 
                 // Facets count before the level and category filters, so they show what else is available.
@@ -207,23 +208,36 @@ class LogMcpTools
 
                 $total++;
 
-                if ($total <= $offset || $sizeLimited || count($entries) >= $limit) {
-                    continue;
+                if ($merging || count($matches) < $pageEnd) {
+                    $matches[] = ['log' => $log, 'file' => $logFile['name'], 'time' => $times[$index] ?? null];
                 }
 
-                $entry = $this->_entry($log, $logFile['name'], $message, $messageLength);
-                $length = mb_strlen($entry['message']) + mb_strlen($entry['context'] ?? '');
-
-                // Always return at least one entry, then stop before the response gets too large for a client.
-                if ($entries !== [] && $characters + $length > self::MAX_RESPONSE_CHARACTERS) {
-                    $sizeLimited = true;
-
-                    continue;
+                // Later matches can only push entries off the page, so there's no need to hold them all. The batch
+                // grows with the page, because sorting a deep page for every batch would be slow.
+                if ($merging && count($matches) >= $pageEnd + max(self::MERGE_BATCH, $pageEnd)) {
+                    $matches = $this->_sortMatches($matches, $newestFirst, $pageEnd);
                 }
-
-                $characters += $length;
-                $entries[] = $entry;
             }
+
+            if ($merging) {
+                $matches = $this->_sortMatches($matches, $newestFirst, $pageEnd);
+            }
+        }
+
+        $entries = [];
+        $characters = 0;
+
+        foreach (array_slice($matches, $offset) as $match) {
+            $entry = $this->_entry($match['log'], $match['file'], $messageLength);
+            $length = mb_strlen($entry['message']) + mb_strlen($entry['context'] ?? '');
+
+            // Always return at least one entry, then stop before the response gets too large for a client.
+            if ($entries !== [] && $characters + $length > self::MAX_RESPONSE_CHARACTERS) {
+                break;
+            }
+
+            $characters += $length;
+            $entries[] = $entry;
         }
 
         $returned = $offset + count($entries);
@@ -271,7 +285,8 @@ class LogMcpTools
         $alias = Craft::getAlias('@storage/logs', false);
         $logsDir = is_string($alias) ? realpath($alias) : false;
         $logsDir = $logsDir !== false ? rtrim(str_replace('\\', '/', $logsDir), '/') . '/' : null;
-        $stems = array_column(LogFiles::findAll(), 'stem', 'path');
+        // An `mcp/serve` process outlives the catalogue it first read, so look for new and removed logs each time.
+        $stems = array_column(LogFiles::findAll(true), 'stem', 'path');
         $files = [];
 
         foreach (LogFiles::visible($this->_actor->user()) as $file) {
@@ -339,23 +354,16 @@ class LogMcpTools
 
     /**
      * Whether Timber parsed only part of a file. Large plain files are read from the end within the read
-     * budget, and a parse keeps at most MAX_PARSED_ENTRIES entries.
+     * budget and archives from the start, and a parse keeps at most MAX_PARSED_ENTRIES entries.
      */
     private function _isPartial(array $file, int $entryCount): bool
     {
-        /* @var Settings $settings */
-        $settings = Timber::$plugin->getSettings();
-
-        if ($entryCount >= self::MAX_PARSED_ENTRIES) {
-            return true;
-        }
-
-        return !$file['compressed'] && $file['size'] > $settings->getMaxLogReadBytes();
+        return $entryCount >= self::MAX_PARSED_ENTRIES || Timber::$plugin->getService()->exceedsReadLimit($file['path']);
     }
 
-    private function _entry(array $log, string $file, ?string $message, int $messageLength): array
+    private function _entry(array $log, string $file, int $messageLength): array
     {
-        $message ??= $this->_message($log);
+        $message = $this->_message($log);
         $truncated = mb_strlen($message) > $messageLength;
 
         $entry = [
@@ -399,7 +407,8 @@ class LogMcpTools
         $secrets = $this->_knownSecrets();
 
         if ($secrets !== []) {
-            $text = strtr($text, $secrets);
+            // strtr() tries every length up to the longest secret, which is slow with a private key among them.
+            $text = str_replace(array_keys($secrets), $secrets, $text);
         }
 
         // Authorization and cookie headers: mask the rest of the line, as schemes like Bearer come before the credential.
@@ -443,11 +452,32 @@ class LogMcpTools
             $text,
         ) ?? $text;
 
-        // Query strings, headers and other pairs: token=value, X-Api-Key: value
+        return $this->_redactPairs($text);
+    }
+
+    /** Query strings, headers and other pairs: token=value, X-Api-Key: value */
+    private function _redactPairs(string $text, int $depth = 0): string
+    {
         return preg_replace_callback(
             '/(?<![\w\-])([A-Za-z_][\w.\-]{0,99})([ \t]*[=:][ \t]*)(?![=>\/])("[^"\r\n]*"|\'[^\'\r\n]*\'|[^\s&,;\'"<>)\]}]+)/',
-            function(array $match): string {
+            function(array $match) use ($depth): string {
                 $value = $match[3];
+
+                if ($match[2] === ':') {
+                    // A second colon is a static call, such as Token::refresh(). Its arguments can still hold pairs.
+                    // Real calls don't nest this way, so mask the rest if it goes on, before it exhausts the stack.
+                    if ($value[0] === ':') {
+                        $rest = substr($value, 1);
+
+                        return $match[1] . '::' . ($depth < self::MAX_PAIR_DEPTH ? $this->_redactPairs($rest, $depth + 1) : $this->_mask($rest));
+                    }
+
+                    // Keep line numbers in stack traces, such as Session.php:153.
+                    if (preg_match('/\.(?:php|twig|html?|js|ts|css)$/i', $match[1]) && preg_match('/^\d+(?::\d+)?[.:]?$/', $value)) {
+                        return $match[0];
+                    }
+                }
+
                 $quote = in_array($value[0], ['"', "'"], true) ? $value[0] : '';
                 $inner = $quote !== '' ? substr($value, 1, -1) : $value;
 
@@ -509,6 +539,9 @@ class LogMcpTools
             }
         }
 
+        // Replace the longest first, in case one secret contains another.
+        uksort($secrets, static fn(int|string $a, int|string $b): int => strlen((string)$b) <=> strlen((string)$a));
+
         return $this->_knownSecrets = $secrets;
     }
 
@@ -529,26 +562,70 @@ class LogMcpTools
             throw new ToolCallException("Couldn’t read the {$name} time “{$value}”. Use a date such as 2026-11-30, a time such as 2026-11-30T14:00:00, or a relative time such as -24 hours.");
         }
 
-        if ($endOfDay && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($value))) {
+        // Compare with the start of the day, which isn't midnight where clocks go forward then.
+        if ($endOfDay && $date == $date->setTime(0, 0) && !$this->_hasTime($value)) {
             $date = $date->setTime(23, 59, 59, 999999);
         }
 
         return (float)$date->format('U.u');
     }
 
+    /** Whether a date that PHP can read was written with a time, such as `2026-11-30 00:00` or `today +2 hours`. */
+    private function _hasTime(string $value): bool
+    {
+        // PHP gives named days an hour of 0, the same as a written midnight.
+        $value = preg_replace('/\b(?:yesterday|today|tomorrow|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?)\b/i', '', $value);
+        $parsed = date_parse($value);
+        $relative = $parsed['relative'] ?? [];
+
+        return $parsed['hour'] !== false || ($relative['hour'] ?? 0) || ($relative['minute'] ?? 0) || ($relative['second'] ?? 0);
+    }
+
     private function _inRange(mixed $datetime, ?float $from, ?float $to): bool
     {
+        $time = $this->_entryTime($datetime);
+
+        return $time !== null && ($from === null || $time >= $from) && ($to === null || $time <= $to);
+    }
+
+    private function _entryTime(mixed $datetime): ?float
+    {
         if (!is_string($datetime) || $datetime === '') {
-            return false;
+            return null;
         }
 
         try {
-            $time = (float)(new DateTimeImmutable($datetime))->format('U.u');
+            return (float)(new DateTimeImmutable($datetime))->format('U.u');
         } catch (Throwable) {
-            return false;
+            return null;
+        }
+    }
+
+    /**
+     * A time for each entry, for merging files. Entries without a readable date stay beside the entry they
+     * follow, and a file with no dates at all is placed by its modified time.
+     */
+    private function _sortTimes(array $logs, ?int $modified): array
+    {
+        $times = [];
+        $first = null;
+        $time = null;
+
+        foreach ($logs as $index => $log) {
+            $time = $this->_entryTime($log['datetime'] ?? null) ?? $time;
+            $first ??= $time;
+            $times[$index] = $time;
         }
 
-        return ($from === null || $time >= $from) && ($to === null || $time <= $to);
+        return array_map(static fn(?float $value): float => $value ?? $first ?? (float)$modified, $times);
+    }
+
+    /** Sorting is stable, so entries from the same moment keep their order within each file. */
+    private function _sortMatches(array $matches, bool $newestFirst, int $length): array
+    {
+        usort($matches, static fn(array $a, array $b): int => $newestFirst ? $b['time'] <=> $a['time'] : $a['time'] <=> $b['time']);
+
+        return array_slice($matches, 0, $length);
     }
 
     private function _filterValues(?array $values): ?array

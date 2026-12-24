@@ -48,6 +48,7 @@ class TimberAsset extends AssetBundle
             'Download',
             'Delete',
             'No log files available',
+            'No log files match',
             'Download all logs',
             'Download selected log',
             'Delete all logs',

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Fix the Logs utility and Craft’s user permission screens failing when `storage/logs` contains a folder that PHP can’t open.
+
 ## 2.2.0 - 2026-12-02
 
 ### Added

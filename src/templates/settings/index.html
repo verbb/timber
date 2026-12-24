@@ -60,6 +60,9 @@
         warning: macros.configWarning('excludedLogFiles', 'timber'),
     }) }}
 
+    {# The port is always validated, so keep it on show when it stops the settings from saving. #}
+    {% set showPort = settings.enableRealTimeUpdates or settings.hasErrors('socketPort') %}
+
     {{ forms.lightswitchField({
         label: 'Enable Real-time Updates' | t('timber'),
         instructions: 'Whether to enable real-time updates for logs.' | t('timber'),
@@ -67,10 +70,10 @@
         name: 'enableRealTimeUpdates',
         on: settings.enableRealTimeUpdates,
         warning: macros.configWarning('enableRealTimeUpdates', 'timber'),
-        toggle: '.realtime-settings',
+        toggle: settings.hasErrors('socketPort') ? null : '.realtime-settings',
     }) }}
 
-    <div class="realtime-settings {{ not settings.enableRealTimeUpdates ? 'hidden' }}">
+    <div class="realtime-settings {{ not showPort ? 'hidden' }}">
         {{ forms.textField({
             label: 'WebSocket Port' | t('timber'),
             instructions: 'Set the port number for the WebSocket listener, if enabling real-time logging.' | t('timber'),

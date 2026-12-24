@@ -66,9 +66,23 @@ class LogsController extends Controller
     {
         $processes = [];
         $initialScan = true;
+        $stopSignal = null;
+
+        // Without a handler, a signal ends PHP before the `finally` below. That leaves the `tail` processes running on
+        // systems where `tail -F` doesn't stop when its output closes, such as macOS. SIGHUP keeps its default, because
+        // a handler would override `nohup`.
+        if (function_exists('pcntl_async_signals')) {
+            pcntl_async_signals(true);
+
+            foreach ([SIGINT, SIGTERM] as $signal) {
+                pcntl_signal($signal, static function(int $signal) use (&$stopSignal): void {
+                    $stopSignal = $signal;
+                });
+            }
+        }
 
         try {
-            while (true) {
+            while ($stopSignal === null) {
                 $paths = LogFiles::watchablePaths(true);
 
                 foreach ($processes as $file => $process) {
@@ -106,7 +120,7 @@ class LogsController extends Controller
                 $initialScan = false;
 
                 // Drain each process frequently, refreshing discovery once per second.
-                for ($tick = 0; $tick < 10; $tick++) {
+                for ($tick = 0; $stopSignal === null && $tick < 10; $tick++) {
                     foreach ($processes as $file => $process) {
                         if (!$process->isRunning()) {
                             $this->stderr('Unable to watch ' . $file . ': ' . $process->getErrorOutput() . PHP_EOL, Console::FG_RED);
@@ -120,6 +134,9 @@ class LogsController extends Controller
                     usleep(100_000);
                 }
             }
+
+            // Report the signal as usual, so a process supervisor still sees an unexpected exit and restarts the watcher.
+            return 128 + $stopSignal;
         } catch (Throwable $e) {
             $this->stderr($e->getMessage() . PHP_EOL, Console::FG_RED);
             return ExitCode::UNSPECIFIED_ERROR;

@@ -49,3 +49,28 @@ it('downloads every visible file when different directories share a filename', f
         }
     }
 });
+
+it('reads every member of a gzip archive, as zcat does', function(Closure $build, int $expected) {
+    $path = Craft::getAlias('@storage/logs') . '/members-' . bin2hex(random_bytes(4)) . '.log.1.gz';
+    $line = static fn(int $i): string => sprintf("2026-12-21 10:%02d:%02d [web.INFO] [app] Entry %d %s\n", intdiv($i, 60), $i % 60, $i, str_repeat(chr(65 + $i % 26), $i * 97 % 20_000));
+    file_put_contents($path, $build($line));
+
+    try {
+        $logs = Timber::$plugin->getService()->getLogs($path, false)->all();
+
+        expect($logs)->toHaveCount($expected);
+
+        foreach ($logs as $i => $log) {
+            expect(trim($log['message']))->toBe(trim(substr($line($i), strpos($line($i), 'Entry'))));
+        }
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'one member' => [fn(Closure $line) => gzencode(implode('', array_map($line, range(0, 299)))), 300],
+    'a member per entry' => [fn(Closure $line) => implode('', array_map(fn(int $i) => gzencode($line($i)), range(0, 299))), 300],
+    'an entry split across members' => [fn(Closure $line) => gzencode(substr($line(0), 0, 30)) . gzencode(substr($line(0), 30) . $line(1)), 2],
+    'an empty member' => [fn(Closure $line) => gzencode($line(0)) . gzencode('') . gzencode($line(1)), 2],
+    'a damaged second member' => [fn(Closure $line) => gzencode($line(0) . $line(1)) . "\x1f\x8bjunkjunkjunk", 2],
+    'padding after the last member' => [fn(Closure $line) => gzencode($line(0)) . str_repeat("\0", 512), 1],
+]);

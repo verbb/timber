@@ -137,8 +137,9 @@ class LogParser
     {
         return [
             // Craft 5 — 2026-08-18 17:00:27 [web.INFO] [category] message
+            // Craft's queue worker prints job IDs the same way, as in [11] Sending notification (attempt: 1, pid: 123).
             self::parser(
-                '/^(?P<datetime>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (\[(?:(?P<channel>[^\]\r\n]+)\.)?(?P<level>\w+)\])(?: \[(?P<category>.*?)\])? (?P<message>.*)/s',
+                '/^(?P<datetime>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (\[(?:(?P<channel>[^\]\r\n]+)\.)?(?P<level>(?!\d+\] [^\r\n]*\(attempt: \d)\w+)\])(?: \[(?P<category>.*?)\])? (?P<message>.*)/s',
                 ['datetime', 'channel', 'level', 'category', 'message'],
             ),
             // Craft 3 / Yii — extra bracket groups before level + category
@@ -147,13 +148,14 @@ class LogParser
                 ['datetime', 'level', 'category', 'message'],
             ),
             // Monolog — [2024-01-15T10:30:45+00:00] channel.INFO: message
+            // Only level names, as other text can have this shape, such as "import.php: message".
             self::parser(
-                '/^\[(?P<datetime>[^\]]+)\] (?P<channel>[\w\.-]+)\.(?P<level>\w+): (?P<message>.*)/s',
+                '/^\[(?P<datetime>[^\]]+)\] (?P<channel>[\w\.-]+)\.(?P<level>[A-Z][A-Z\d_]*|(?i:debug|info|notice|warn(?:ing)?|error|critical|alert|emergency)): (?P<message>.*)/s',
                 ['datetime', 'channel', 'level', 'message'],
             ),
             // Formie-style — 2026-04-14 14:15:37 [ERROR] message
             self::parser(
-                '/^(?P<datetime>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[(?P<level>\w+)\] (?P<message>.*)/s',
+                '/^(?P<datetime>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[(?P<level>(?!\d+\] [^\r\n]*\(attempt: \d)\w+)\] (?P<message>.*)/s',
                 ['datetime', 'level', 'message'],
             ),
             // Blitz, Sprig, phperrors, Craftagram — [datetime] message

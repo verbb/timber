@@ -3,6 +3,8 @@
 use Tests\Support\AdminUser;
 use Tests\Support\CpRequestContext;
 use verbb\timber\Timber;
+use verbb\timber\helpers\LogQueryProcessor;
+use yii2mod\query\ArrayQuery;
 use verbb\timber\controllers\LogsController;
 use verbb\timber\helpers\LogFiles;
 
@@ -27,5 +29,41 @@ it('sorts displayed message text before pagination while retaining escaped outpu
     } finally {
         unlink($file);
         $catalog->setValue(null, null);
+    }
+});
+
+it('groups messages that share a long start', function(string $orderBy, string $expected) {
+    $start = 'INSERT INTO "craft_elements_sites" ' . str_repeat('"column", ', 60);
+    $logs = [];
+
+    foreach (['b', 'a', 'b', 'a'] as $i => $value) {
+        $logs[] = ['datetime' => "2026-12-24 10:00:0{$i}", 'message' => htmlspecialchars($start . $value, ENT_QUOTES)];
+    }
+
+    $rows = (new ArrayQuery(['queryProcessorClass' => LogQueryProcessor::class]))->from($logs)->orderBy($orderBy)->all();
+
+    expect(implode(' ', array_map(fn(array $row) => substr($row['message'], -1) . substr($row['datetime'], -1), $rows)))->toBe($expected);
+})->with([
+    ['message asc, datetime desc', 'a3 a1 b2 b0'],
+    ['message desc, datetime asc', 'b0 b2 a1 a3'],
+    ['datetime desc, message asc', 'a3 b2 a1 b0'],
+]);
+
+it('releases a log as soon as its query is finished with', function() {
+    $query = (new ArrayQuery(['queryProcessorClass' => LogQueryProcessor::class]))
+        ->from([['id' => 1, 'level' => 'Error'], ['id' => 2, 'level' => 'Info'], ['id' => 3, 'level' => 'Error']])
+        ->where(['or', ['level' => 'Error'], ['level' => 'Debug']])
+        ->orderBy('id desc')
+        ->limit(1);
+    $reference = WeakReference::create($query);
+    gc_disable();
+
+    try {
+        expect($query->all())->toBe([['id' => 3, 'level' => 'Error']]);
+        unset($query);
+        expect($reference->get())->toBeNull();
+    } finally {
+        gc_enable();
+        gc_collect_cycles();
     }
 });

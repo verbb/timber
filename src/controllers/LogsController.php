@@ -5,6 +5,7 @@ use verbb\timber\Timber;
 use verbb\timber\helpers\LogFiles;
 
 use Craft;
+use craft\helpers\App;
 use craft\helpers\FileHelper;
 use craft\helpers\StringHelper;
 use craft\web\Controller;
@@ -60,8 +61,7 @@ class LogsController extends Controller
         /* @var \verbb\timber\models\Settings $settings */
         $settings = Timber::$plugin->getSettings();
         $maxPage = $settings->getMaxPageSize();
-        $defaultLimit = max(1, min((int)$settings->paginationLimit ?: 100, $maxPage));
-        $limit = (int)($limit ?? $defaultLimit);
+        $limit = (int)($limit ?? $settings->getPageSize());
         $limit = max(1, min($limit, $maxPage));
         $page = max(0, (int)$page);
 
@@ -85,11 +85,22 @@ class LogsController extends Controller
             'levels' => [],
             'categories' => [],
         ];
+        // Every value in the file, whatever the search, so the viewer knows what “all” covers.
+        $filterOptions = [
+            'levels' => [],
+            'categories' => [],
+        ];
         $filteredLogs = [];
         $levels = is_array($levels) ? $levels : null;
         $categories = is_array($categories) ? $categories : null;
 
         foreach ($matchingLogs as $log) {
+            foreach (['levels' => 'level', 'categories' => 'category'] as $type => $key) {
+                if (($log[$key] ?? '') !== '') {
+                    $filterOptions[$type][$log[$key]] = true;
+                }
+            }
+
             // The parser stores escaped HTML; users search the text they actually see.
             if (is_string($search) && $search !== ''
                 && mb_stripos(htmlspecialchars_decode($log['message'], ENT_QUOTES), $search) === false) {
@@ -141,6 +152,7 @@ class LogsController extends Controller
         return $this->asJson([
             'logs' => $logs,
             'info' => $logInfo,
+            'filterOptions' => array_map(static fn(array $values): array => array_map('strval', array_keys($values)), $filterOptions),
             'supportsLevel' => $supportsLevel,
             'supportsCategory' => $supportsCategory,
             'pagination' => [
@@ -210,6 +222,9 @@ class LogsController extends Controller
             throw new BadRequestHttpException(Craft::t('timber', 'The selected logs are too large to download together. Download individual files instead.'));
         }
 
+        // Compressing a large set can take longer than PHP allows, and a timeout would leave its copies behind.
+        App::maxPowerCaptain();
+
         $zipPath = Craft::$app->getPath()->getTempPath() . '/' . StringHelper::UUID() . '.zip';
         $zip = new ZipArchive();
         $zipOpened = false;
@@ -229,7 +244,7 @@ class LogsController extends Controller
                 $source = $path === null ? false : LogFiles::openForReading($path);
 
                 if ($source === false) {
-                    throw new Exception('Cannot read log for archive: ' . basename($file['path']));
+                    throw new ServerErrorHttpException(Craft::t('timber', 'Unable to read “{file}”. Check its permissions and try again.', ['file' => basename($file['path'])]));
                 }
 
                 $stagedPath = tempnam(Craft::$app->getPath()->getTempPath(), 'timber-log-');

@@ -210,23 +210,29 @@
 }
 
 .ti-filter-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: var(--pk-spacing-4, 1rem);
-    margin: var(--pk-spacing-1, 0.25rem) var(--pk-spacing-4, 1rem);
+    width: 100%;
     color: var(--pk-color-gray-500, #596673);
-    font-size: var(--pk-font-size-xs, 0.75rem);
+    --pk-dropdown-item-padding-block: var(--pk-spacing-1, 0.25rem);
+    --pk-dropdown-item-padding-inline: var(--pk-spacing-4, 1rem);
+    --pk-dropdown-item-font-size: var(--pk-font-size-xs, 0.75rem);
+}
+
+.ti-filter-header::part(item) {
     font-weight: 600;
+    text-align: start;
+    cursor: pointer;
+}
+
+.ti-filter-header-label::before,
+.ti-filter-header-button::before {
+    content: attr(data-text);
 }
 
 .ti-filter-header-button {
     color: var(--pk-color-sky-600, #0b69cb);
+    font-size: var(--pk-font-size-xs, 0.75rem);
     font-weight: 400;
-    cursor: pointer;
-    background: none;
-    border: 0;
-    padding: 0;
+    letter-spacing: normal;
 }
 
 .ti-filter-empty {
@@ -577,6 +583,16 @@
     text-overflow: ellipsis;
     width: 100%;
     max-width: 1px;
+}
+
+/* Dates and categories read left to right in every control panel language. Messages follow their own language. */
+.ti-tbody-cell.col-datetime,
+.ti-category-cell {
+    direction: ltr;
+}
+
+.ti-tbody-detail-row .log-detail {
+    text-align: start;
 }
 
 .ti-category-cell {

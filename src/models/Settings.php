@@ -89,6 +89,12 @@ class Settings extends Model
         return self::_stemRows($this->excludedStems());
     }
 
+    /** Effective page size, as older versions could save 0. */
+    public function getPageSize(): int
+    {
+        return max(1, min($this->paginationLimit ?: 100, $this->getMaxPageSize()));
+    }
+
     /** Effective page size ceiling for HTTP requests. */
     public function getMaxPageSize(): int
     {

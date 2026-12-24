@@ -40,6 +40,12 @@ export interface TimberLogInfo {
     categories?: Record<string, number>;
 }
 
+/** Every level and category in the file, including those the current search leaves out. */
+export interface TimberFilterValues {
+    levels?: string[];
+    categories?: string[];
+}
+
 export type TimberFilterType = 'levels' | 'categories';
 
 export interface TimberFilterOption {

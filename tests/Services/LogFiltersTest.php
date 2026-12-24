@@ -27,6 +27,26 @@ it('distinguishes unrestricted, empty and literal null category filters', functi
     }
 });
 
+it('returns every level and category in the file alongside the counts for a search', function() {
+    $file = Craft::getAlias('@storage/logs') . '/audit-options.log';
+    file_put_contents($file, "2026-09-16 08:00:00 [web.INFO] [app] timeout\n2026-09-16 08:01:00 [web.ERROR] [db] other\n2026-09-16 08:02:00 [web.ERROR] [0] other\n");
+    $catalog = new ReflectionProperty(LogFiles::class, 'allFiles');
+    $catalog->setValue(null, null);
+    try {
+        AdminUser::login();
+        CpRequestContext::activate('actions/timber/logs/index', 'POST', true);
+        Craft::$app->getRequest()->setBodyParams(['file' => $file, 'search' => 'timeout', 'orderBy' => 'datetime asc']);
+        $controller = new LogsController('logs', Timber::$plugin);
+        $controller->enableCsrfValidation = false;
+        $response = $controller->runAction('index');
+        expect($response->data['info']['levels'])->toBe(['INFO' => 1])
+            ->and($response->data['filterOptions'])->toBe(['levels' => ['INFO', 'ERROR'], 'categories' => ['app', 'db', '0']]);
+    } finally {
+        unlink($file);
+        $catalog->setValue(null, null);
+    }
+});
+
 it('searches literal displayed messages including zero and escaped characters', function() {
     $file = Craft::getAlias('@storage/logs') . '/audit-search.log';
     file_put_contents($file, "2026-09-16 08:00:00 [web.INFO] [app] zero 0 and <tag> & value\n2026-09-16 08:01:00 [INFO] another message\n");

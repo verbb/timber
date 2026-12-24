@@ -120,3 +120,35 @@ it('rejects a catalog path when an ancestor directory is replaced by a symlink',
         LogFiles::findAll(true);
     }
 });
+
+it('skips folders it cannot open instead of failing', function() {
+    // Outside the project, because some shared mounts don't enforce permissions.
+    $dir = sys_get_temp_dir() . '/timber-unreadable-' . bin2hex(random_bytes(4));
+    $original = Craft::getAlias('@storage/logs');
+    $catalog = new ReflectionProperty(LogFiles::class, 'allFiles');
+    mkdir($dir . '/lost+found', 0755, true);
+    file_put_contents($dir . '/web.log', "Readable\n");
+    chmod($dir . '/lost+found', 0000);
+
+    try {
+        if (is_readable($dir . '/lost+found')) {
+            $this->markTestSkipped('This user can open any folder.');
+        }
+
+        Craft::setAlias('@storage/logs', $dir);
+
+        expect(array_map('basename', array_column(LogFiles::findAll(true), 'path')))->toBe(['web.log'])
+            ->and(LogFiles::discoverStems())->toBe(['web']);
+
+        chmod($dir, 0000);
+        expect(LogFiles::findAll(true))->toBe([]);
+    } finally {
+        chmod($dir, 0755);
+        chmod($dir . '/lost+found', 0755);
+        unlink($dir . '/web.log');
+        rmdir($dir . '/lost+found');
+        rmdir($dir);
+        Craft::setAlias('@storage/logs', $original);
+        $catalog->setValue(null, null);
+    }
+});

@@ -258,3 +258,33 @@ it('accepts only signed and schema-valid local realtime events', function() {
         ->and(RealtimeEventBus::validate($unexpectedField))->toBeNull()
         ->and(RealtimeEventBus::validate(serialize(['id' => $identifier])))->toBeNull();
 });
+
+it('accepts a realtime connection after the database has dropped an idle one', function() {
+    $db = Craft::$app->getDb();
+
+    if (!$db->getIsMysql()) {
+        $this->markTestSkipped('Uses a MySQL session timeout.');
+    }
+
+    $origin = 'https://control-panel.example.test';
+    $user = User::find()->admin()->status(null)->one();
+    $request = (object)[
+        '_query' => ['token' => RealtimeToken::create((int)$user->id, $origin), 'transport' => 'polling'],
+        'headers' => ['origin' => $origin],
+        'method' => 'GET',
+    ];
+    $accepted = null;
+
+    $db->createCommand('SET SESSION wait_timeout = 1')->execute();
+    sleep(2);
+
+    try {
+        (new AuthenticatedEngine())->checkRequest($request, null, static function($error, $success) use (&$accepted): void {
+            $accepted = $success;
+        });
+    } finally {
+        $db->close();
+    }
+
+    expect($accepted)->toBeTrue();
+});

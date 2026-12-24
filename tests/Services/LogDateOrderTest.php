@@ -44,3 +44,18 @@ it('retains raw and invalid dates and supports secondary and non-date sorting', 
         unlink($file);
     }
 });
+
+it('puts the entry written last first when several share a second', function() {
+    $file = tempnam(sys_get_temp_dir(), 'timber-ties-');
+    file_put_contents($file, "2026-12-24 10:00:00 [web.INFO] [app] One\n2026-12-24 10:00:01 [web.INFO] [app] Two\n2026-12-24 10:00:01 [web.INFO] [app] Three\n2026-12-24 10:00:01 [web.INFO] [app] Four\n");
+
+    try {
+        $messages = fn(string $orderBy) => array_map(fn($row) => trim($row['message']), Timber::$plugin->getService()->getLogs($file)->orderBy($orderBy)->all());
+
+        expect($messages('datetime desc'))->toBe(['Four', 'Three', 'Two', 'One'])
+            ->and($messages('datetime asc'))->toBe(['One', 'Two', 'Three', 'Four'])
+            ->and($messages('datetime desc, message asc'))->toBe(['Four', 'Three', 'Two', 'One']);
+    } finally {
+        unlink($file);
+    }
+});

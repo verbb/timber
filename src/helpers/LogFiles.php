@@ -68,12 +68,13 @@ class LogFiles
         $logsDir = Craft::getAlias('@storage/logs');
         $resolvedLogsDir = is_string($logsDir) ? realpath($logsDir) : false;
 
-        if ($resolvedLogsDir !== false && is_dir($resolvedLogsDir)) {
+        if ($resolvedLogsDir !== false && is_dir($resolvedLogsDir) && is_readable($resolvedLogsDir)) {
             $paths = FileHelper::findFiles($resolvedLogsDir, [
                 'only' => ['*.log', '*.log.*', '*.log-*', '*.txt', '*.txt.*', '*.txt-*', '*.gz'],
                 // Never recurse through directory links. A linked file is considered
                 // below only when its canonical target remains inside the log root.
-                'filter' => static fn(string $path): ?bool => is_dir($path) && is_link($path) ? false : null,
+                // Skip folders PHP can't open too, as findFiles() would throw and take every log with it.
+                'filter' => static fn(string $path): ?bool => is_dir($path) && (is_link($path) || !is_readable($path)) ? false : null,
             ]);
 
             sort($paths);
@@ -256,6 +257,7 @@ class LogFiles
         if (!self::_isSameFile($before, $opened) || !self::_isSameFile($opened, $after)
             || realpath($path) !== $path) {
             fclose($handle);
+
             return false;
         }
 

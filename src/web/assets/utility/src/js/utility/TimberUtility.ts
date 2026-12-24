@@ -17,6 +17,7 @@ import { LogTable } from './LogTable.js';
 import type {
     TimberFilterOption,
     TimberFilterType,
+    TimberFilterValues,
     TimberLogEntry,
     TimberLogFile,
     TimberLogInfo,
@@ -55,6 +56,7 @@ export class TimberUtility {
     private proxyLogFiles: TimberLogFile[] = [];
     private logs: TimberLogEntry[] = [];
     private logInfo: TimberLogInfo = {};
+    private filterValues: TimberFilterValues = {};
     private pageInfo: TimberPageInfo = {};
     private supportsLevel = true;
     private supportsCategory = true;
@@ -63,13 +65,16 @@ export class TimberUtility {
     private loading = false;
     private error = false;
     private errorMessage = '';
+    private deleteFailed = false;
+    /** The open log's own read error, while a delete error is shown over it. */
+    private readErrorMessage: string | null = null;
     private pendingLogFile: string | null = null;
     private pendingFilterMenuRebuilds = new Set<TimberFilterType>();
 
     private wrap!: HTMLElement;
     private fileRow!: HTMLElement;
     private fileWrap!: HTMLElement;
-    private fileCombobox!: HTMLElement & { value?: string; open?: boolean };
+    private fileCombobox!: HTMLElementTagNameMap['pk-combobox'];
     private fileSize!: HTMLElement;
     private filtersRow!: HTMLElement;
     private levelWrap!: HTMLElement;
@@ -160,14 +165,12 @@ export class TimberUtility {
         this.fileWrap = document.createElement('div');
         this.fileWrap.className = 'ti-file-wrap';
 
-        this.fileCombobox = document.createElement('pk-combobox') as HTMLElement & {
-            value?: string;
-            open?: boolean;
-        };
+        this.fileCombobox = document.createElement('pk-combobox');
         this.fileCombobox.className = 'ti-file-combobox';
+        // Match the name on show. The default also matches the value, which is the server's full path.
+        this.fileCombobox.filter = (option, query) => option.getLabel().toLowerCase().includes(query);
         this.fileCombobox.setAttribute('width', 'full');
         this.fileCombobox.setAttribute('placeholder', Craft.t('timber', 'Select a log file'));
-        this.fileCombobox.setAttribute('empty-message', Craft.t('timber', 'No log files available'));
         this.fileCombobox.setAttribute('aria-label', Craft.t('timber', 'Log File'));
 
         this.fileSize = document.createElement('span');
@@ -257,14 +260,16 @@ export class TimberUtility {
         menu.addEventListener('pk-select', (event) => {
             const detail = (event as CustomEvent<{ value?: string }>).detail;
 
-            if (!detail?.value) {
-                return;
-            }
-
             // Keep checkbox menus open while Plugin Kit owns roving focus, typeahead,
             // and Enter/Space activation for the native dropdown items.
             event.preventDefault();
-            this.toggleFilterOption(type, detail.value);
+
+            // Only the “Select all” item has no value.
+            if (detail?.value) {
+                this.toggleFilterOption(type, detail.value);
+            } else {
+                this.filterSelectAll(type);
+            }
         });
 
         const trigger = document.createElement('button');
@@ -287,7 +292,8 @@ export class TimberUtility {
             selected.splice(index, 1);
         }
 
-        this[type] = this.allVisibleFiltersSelected(type, selected) ? null : selected;
+        // A search can hide values that are unticked, so ticking all those on show isn't always everything.
+        this[type] = this.allValues(type).every((item) => selected.includes(item)) ? null : selected;
         this.syncFilterMenuSelections(type);
         this.debouncedFetch();
     }
@@ -349,13 +355,17 @@ export class TimberUtility {
             const detail = (event as CustomEvent).detail as { value?: string } | undefined;
             const value = detail?.value;
 
+            // The combobox empties its value when it closes with no text, even if an option was picked.
+            // The log is still open, so name it again.
             if (!value) {
-                return;
+                this.syncFileTrigger();
             }
+        });
 
-            // Let Plugin Kit finish its hide animation before replacing menu items and
-            // rendering the loading state; mutating the open popup made the close stutter.
-            this.pendingLogFile = value;
+        // Let Plugin Kit finish its hide animation before replacing menu items and
+        // rendering the loading state; mutating the open popup made the close stutter.
+        this.fileCombobox.addEventListener('pk-option-select', (event) => {
+            this.pendingLogFile = (event as CustomEvent<{ value: string }>).detail.value;
         });
 
         this.fileCombobox.addEventListener('pk-after-hide', () => {
@@ -422,6 +432,10 @@ export class TimberUtility {
 
     private rebuildFileOptions(): void {
         this.fileCombobox.querySelectorAll(':scope > pk-option').forEach((option) => option.remove());
+        // With files to list, the picker is only ever empty because of its search.
+        this.fileCombobox.setAttribute('empty-message', this.proxyLogFiles.length
+            ? Craft.t('timber', 'No log files match')
+            : Craft.t('timber', 'No log files available'));
 
         for (const item of this.proxyLogFiles) {
             const row = document.createElement('pk-option') as HTMLElement & {
@@ -564,9 +578,14 @@ export class TimberUtility {
         });
     }
 
+    /** Values in the whole file, not only those left by the current search. */
+    private allValues(type: TimberFilterType): string[] {
+        return [...new Set([...(this.filterValues[type] ?? []), ...Object.keys(this.logInfo[type] ?? {})])];
+    }
+
     /** Null means all values, including raw entries and values appearing in later updates. */
     private selectedFilters(type: TimberFilterType): string[] {
-        return [...(this[type] ?? Object.keys(this.logInfo[type] ?? {}))];
+        return [...(this[type] ?? this.allValues(type))];
     }
 
     private allVisibleFiltersSelected(type: TimberFilterType, selected = this.selectedFilters(type)): boolean {
@@ -604,26 +623,23 @@ export class TimberUtility {
             return;
         }
 
-        const header = document.createElement('div');
+        // A menu item, because the menu's arrow keys skip anything else and Tab closes it.
+        const header = document.createElement('pk-dropdown-item');
         header.className = 'ti-filter-header';
 
         const headerLabel = document.createElement('span');
         headerLabel.className = 'ti-filter-header-label';
         // BEFORE hardcoded 'Level' on the category menu — fixed here.
-        headerLabel.textContent = label;
+        // Shown by CSS, because the menu's typeahead would match real text before any option.
+        headerLabel.dataset.text = label;
 
-        const selectAll = document.createElement('button');
-        selectAll.type = 'button';
+        const selectAll = document.createElement('span');
+        selectAll.slot = 'details';
         selectAll.className = 'ti-filter-header-button';
-        selectAll.textContent = this.filterSelectText(type);
-        selectAll.addEventListener('click', (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            this.filterSelectAll(type);
-        });
 
         header.append(headerLabel, selectAll);
         menu.appendChild(header);
+        this.syncFilterHeader(type);
 
         for (const option of options) {
             // Use the Kit item as the single hit target so its roving focus, typeahead,
@@ -680,10 +696,12 @@ export class TimberUtility {
 
     private syncFilterHeader(type: TimberFilterType): void {
         const menu = type === 'levels' ? this.levelMenu : this.categoryMenu;
-        const button = menu.querySelector('.ti-filter-header-button');
+        const header = menu.querySelector('.ti-filter-header');
+        const button = header?.querySelector<HTMLElement>('.ti-filter-header-button');
 
-        if (button) {
-            button.textContent = this.filterSelectText(type);
+        if (header && button) {
+            button.dataset.text = this.filterSelectText(type);
+            header.setAttribute('aria-label', this.filterSelectText(type));
         }
     }
 
@@ -923,6 +941,7 @@ export class TimberUtility {
         this.pendingLogFile = null;
         this.logs = [];
         this.logInfo = {};
+        this.filterValues = {};
         this.pageInfo = {};
         this.levels = null;
         this.categories = null;
@@ -930,6 +949,28 @@ export class TimberUtility {
         this.loading = false;
         this.error = false;
         this.errorMessage = '';
+        this.deleteFailed = false;
+    }
+
+    private showDeleteError(error: unknown): void {
+        if (!this.deleteFailed) {
+            this.readErrorMessage = this.error ? this.errorMessage : null;
+        }
+
+        this.deleteFailed = true;
+        this.error = true;
+        this.errorMessage = escapeHtml(String(get(error, 'response.data.message') ?? error));
+    }
+
+    /** A successful retry clears the last delete error, but not a read error the open log already had. */
+    private clearDeleteError(): void {
+        if (!this.deleteFailed) {
+            return;
+        }
+
+        this.deleteFailed = false;
+        this.error = this.readErrorMessage !== null;
+        this.errorMessage = this.readErrorMessage ?? '';
     }
 
     private async deleteLog(file: string): Promise<void> {
@@ -954,12 +995,12 @@ export class TimberUtility {
                 this.clearSelectedLog();
             }
 
+            this.clearDeleteError();
             this.syncFileTrigger();
             this.rebuildFileOptions();
             this.renderBody();
         } catch (error) {
-            this.error = true;
-            this.errorMessage = escapeHtml(String(get(error, 'response.data.message') ?? error));
+            this.showDeleteError(error);
             this.renderBody();
         } finally {
             this.deleteLoading = '';
@@ -996,6 +1037,7 @@ export class TimberUtility {
                 this.clearSelectedLog();
             }
 
+            this.clearDeleteError();
             this.syncFileTrigger();
             this.rebuildFileOptions();
             this.renderBody();
@@ -1013,8 +1055,7 @@ export class TimberUtility {
                 this.rebuildFileOptions();
             }
 
-            this.error = true;
-            this.errorMessage = escapeHtml(String(get(error, 'response.data.message') ?? error));
+            this.showDeleteError(error);
             this.renderBody();
         }
     }
@@ -1070,6 +1111,7 @@ export class TimberUtility {
         this.error = false;
         this.loading = true;
         this.errorMessage = '';
+        this.deleteFailed = false;
         this.renderBody();
 
         // Most updates shrink the result set — reset page unless paginating.
@@ -1107,9 +1149,26 @@ export class TimberUtility {
 
             this.logs = response.data.logs as TimberLogEntry[];
             this.logInfo = (response.data.info || {}) as TimberLogInfo;
+            this.filterValues = (response.data.filterOptions || {}) as TimberFilterValues;
             this.pageInfo = (response.data.pagination || {}) as TimberPageInfo;
             this.supportsLevel = Boolean(response.data.supportsLevel);
             this.supportsCategory = Boolean(response.data.supportsCategory);
+
+            // The file can shrink between pages. Show its last page instead of calling it empty.
+            if (!this.logs.length && this.currentPage > 0 && this.pageInfo.totalCount) {
+                this.currentPage = Math.min(this.currentPage, Math.ceil(this.pageInfo.totalCount / this.settings.limit)) - 1;
+                await this.fetchLog(false);
+                return;
+            }
+
+            // A sort kept from another log can use a column this one doesn't have, which would leave it oldest first.
+            if (this.logs.length
+                && ((!this.supportsLevel && this.orderBy.startsWith('level'))
+                    || (!this.supportsCategory && this.orderBy.startsWith('category')))) {
+                this.orderBy = 'datetime desc';
+                await this.fetchLog(false);
+                return;
+            }
 
             this.syncFilterVisibility();
             this.scheduleFilterMenuRebuild('levels');
@@ -1121,6 +1180,7 @@ export class TimberUtility {
 
             this.error = true;
             this.errorMessage = escapeHtml(String(get(error, 'response.data.message') ?? error));
+            this.deleteFailed = false;
 
             const errorDetail = get(error, 'response.data.error');
             const file1 = get(error, 'response.data.file');

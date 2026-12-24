@@ -59,6 +59,10 @@ class AuthenticatedEngine extends Engine
         $authorized = false;
 
         try {
+            // The database drops connections that stay idle, and this worker can wait hours between requests.
+            // Yii doesn't reconnect by itself, so start each check with a new connection.
+            Craft::$app->getDb()->close();
+
             $user = User::find()->id($userId)->status(null)->one();
 
             if ($user && $user->getStatus() === User::STATUS_ACTIVE) {

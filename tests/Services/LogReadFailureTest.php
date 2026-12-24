@@ -30,6 +30,10 @@ it('reports unreadable logs and recovers after permissions are restored', functi
             $controller->enableCsrfValidation = false;
             expect(fn() => $controller->runAction($action))->toThrow(ServerErrorHttpException::class, 'permissions');
         }
+        CpRequestContext::activate('actions/timber/logs/download-all', 'POST', true);
+        $controller = new LogsController('logs', Timber::$plugin);
+        $controller->enableCsrfValidation = false;
+        expect(fn() => $controller->runAction('download-all'))->toThrow(ServerErrorHttpException::class, basename($file));
         chmod($file, 0644);
         clearstatcache(true, $file);
         expect(Timber::$plugin->getService()->getLogs($file)->all())->toHaveCount(1);

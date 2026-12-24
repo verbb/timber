@@ -207,6 +207,70 @@ it('searches the newest files of a source together', function() {
     expect(array_column($recent['files'], 'file'))->toBe(["{$this->source}-2026-11-30.log"]);
 });
 
+it('finds logs created after the first call in the same process', function() {
+    ($this->write)("{$this->source}-2026-11-29.log", "2026-11-29 10:00:00 [web.INFO] [app] Yesterday\n", time() - 7200);
+
+    $tools = ($this->tools)();
+    expect(($this->messages)($tools->searchLogs(source: $this->source)))->toBe(['Yesterday']);
+
+    // Written directly, because the `write` helper resets the catalogue that a long-running server keeps.
+    $path = $this->logsDir . "/{$this->source}-2026-11-30.log";
+    $this->written[] = $path;
+    file_put_contents($path, "2026-11-30 10:00:00 [web.INFO] [app] Today\n");
+
+    expect(($this->messages)($tools->searchLogs(source: $this->source)))->toBe(['Today', 'Yesterday'])
+        ->and(($this->messages)($tools->searchLogs(file: basename($path))))->toBe(['Today']);
+});
+
+it('marks a file as partial when it holds more than the read limit', function() {
+    Timber::$plugin->setSettings(['maxLogReadBytes' => 1_048_576]);
+    $lines = array_map(fn(int $i) => sprintf("2026-11-30 10:%02d:%02d [web.INFO] [app] Entry %d %s\n", intdiv($i, 60), $i % 60, $i, str_repeat('x', 1000)), range(1, 1500));
+
+    ($this->write)("{$this->source}-large.log", implode('', $lines));
+    ($this->write)("{$this->source}-large.log.1.gz", gzencode(implode('', $lines)));
+    ($this->write)("{$this->source}-small.log.1.gz", gzencode(implode('', array_slice($lines, 0, 5))));
+
+    $partial = fn(string $name) => ($this->tools)()->searchLogs(file: $this->source . $name, limit: 1)['files'][0]['partial'];
+
+    expect($partial('-large.log'))->toBeTrue()
+        ->and($partial('-large.log.1.gz'))->toBeTrue()
+        ->and($partial('-small.log.1.gz'))->toBeFalse();
+});
+
+it('merges entries by time when files in a source overlap', function() {
+    foreach (['a', 'b'] as $folder) {
+        @mkdir("{$this->logsDir}/{$this->source}-{$folder}");
+    }
+
+    try {
+        ($this->write)("{$this->source}-a/{$this->source}.log", "2026-11-30 09:00:00 [web.INFO] [app] A 09:00\n2026-11-30 17:59:00 [web.INFO] [app] A 17:59\n", time() - 120);
+        ($this->write)("{$this->source}-b/{$this->source}.log", "2026-11-30 08:00:00 [web.INFO] [app] B 08:00\n2026-11-30 18:00:00 [web.INFO] [app] B 18:00\n", time() - 60);
+
+        $search = fn(array $args = []) => ($this->tools)()->searchLogs(...['source' => $this->source, ...$args]);
+
+        expect(($this->messages)($search()))->toBe(['B 18:00', 'A 17:59', 'A 09:00', 'B 08:00'])
+            ->and(($this->messages)($search(['order' => 'oldest'])))->toBe(['B 08:00', 'A 09:00', 'A 17:59', 'B 18:00'])
+            ->and(($this->messages)($search(['limit' => 2])))->toBe(['B 18:00', 'A 17:59'])
+            ->and(($this->messages)($search(['limit' => 2, 'offset' => 1])))->toBe(['A 17:59', 'A 09:00'])
+            ->and($search(['limit' => 2, 'offset' => 1]))->toMatchArray(['total' => 4, 'truncated' => true, 'nextOffset' => 3]);
+
+        // Enough entries to merge in batches, alternating between the files.
+        foreach (['a' => 0, 'b' => 1] as $folder => $odd) {
+            $lines = array_map(fn(int $i) => date('Y-m-d H:i:s', 1_790_000_000 + $i * 2 + $odd) . ' [web.INFO] [app] Entry ' . ($i * 2 + $odd), range(0, 1499));
+            ($this->write)("{$this->source}-{$folder}/{$this->source}.log", implode("\n", $lines) . "\n", time() - 60);
+        }
+
+        expect(($this->messages)($search(['limit' => 3])))->toBe(['Entry 2999', 'Entry 2998', 'Entry 2997'])
+            ->and(($this->messages)($search(['limit' => 3, 'offset' => 1500])))->toBe(['Entry 1499', 'Entry 1498', 'Entry 1497'])
+            ->and(($this->messages)($search(['limit' => 3, 'order' => 'oldest'])))->toBe(['Entry 0', 'Entry 1', 'Entry 2']);
+    } finally {
+        foreach (['a', 'b'] as $folder) {
+            @unlink("{$this->logsDir}/{$this->source}-{$folder}/{$this->source}.log");
+            @rmdir("{$this->logsDir}/{$this->source}-{$folder}");
+        }
+    }
+});
+
 it('masks sensitive values in log messages', function() {
     $_SERVER['TIMBER_MCP_TEST_API_KEY'] = 'sk-live-0123456789';
 
@@ -236,6 +300,48 @@ it('masks sensitive values in log messages', function() {
 
     // Searching for a masked value finds nothing, so a search can't confirm a secret.
     expect(($this->tools)()->searchLogs(file: "{$this->source}.log", query: 'hunter2')['total'])->toBe(0);
+});
+
+it('keeps method names and line numbers readable in stack traces', function() {
+    $trace = implode("\n", [
+        'Unexpected token in /var/www/vendor/twig/twig/src/TokenStream.php:77',
+        'Stack trace:',
+        "#0 /var/www/modules/Foo.php(12): craft\\helpers\\Session::get('x')",
+        '#1 /var/www/modules/Bar.php(33): modules\\auth\\Token::refresh()',
+        '#2 templates/account/reset-password.twig:4',
+    ]);
+    ($this->write)("{$this->source}.log", "2026-11-30 10:00:00 [web.ERROR] [app] {$trace}\n2026-11-30 10:00:01 [web.ERROR] [app] Token: abc123secret, session:98765432\n");
+
+    $result = ($this->tools)()->searchLogs(file: "{$this->source}.log", order: 'oldest');
+
+    expect($result['entries'][0]['message'])->toBe($trace)
+        ->and($result['entries'][1]['message'])->toBe('Token: ' . str_repeat('•', 12) . ', session:' . str_repeat('•', 8))
+        ->and(($this->tools)()->searchLogs(file: "{$this->source}.log", query: 'Session::get')['total'])->toBe(1);
+});
+
+it('still masks credentials beside method names and colons', function(string $message, string $expected) {
+    ($this->write)("{$this->source}.log", "2026-11-30 10:00:00 [web.ERROR] [app] {$message}\n");
+
+    expect(($this->messages)(($this->tools)()->searchLogs(file: "{$this->source}.log")))->toBe([$expected])
+        ->and(($this->tools)()->searchLogs(file: "{$this->source}.log", query: 'S3CRETval')['total'])->toBe(0);
+})->with([
+    ['modules\auth\Client::request: token=S3CRETval', 'modules\auth\Client::request: token=•••••••••'],
+    ['Client::request: password=S3CRETval, retrying', 'Client::request: password=•••••••••, retrying'],
+    ['Client::login: apiKey: S3CRETval', 'Client::login: apiKey: •••••••••'],
+    ['Token::login: https://x.test/?token=S3CRETval&a=1', 'Token::login: https://x.test/?token=•••••••••&a=1'],
+    ['Token::refresh(secret=S3CRETval)', 'Token::refresh(secret=•••••••••)'],
+    ['password=:S3CRETval', 'password=••••••••••'],
+    ['password: :S3CRETval', 'password: ••••••••••'],
+]);
+
+it('masks the rest of a very long run of colons', function() {
+    ($this->write)("{$this->source}.log", '2026-11-30 10:00:00 [web.ERROR] [app] ' . str_repeat('a::', 50_000) . "S3CRETval
+");
+
+    [$message] = ($this->messages)(($this->tools)()->searchLogs(file: "{$this->source}.log"));
+
+    expect($message)->toStartWith(str_repeat('a::', 21) . '•')
+        ->and(($this->tools)()->searchLogs(file: "{$this->source}.log", query: 'S3CRETval')['total'])->toBe(0);
 });
 
 it('lists and searches logs over the mcp/serve stdio server', function() {
@@ -326,3 +432,56 @@ it('rejects unknown files and invalid arguments', function(array $args, string $
     'invalid date' => [['source' => 'web', 'from' => 'not a date'], 'Couldn’t read the from time'],
     'invalid order' => [['source' => 'web', 'order' => 'random'], 'Order must be'],
 ]);
+
+it('includes the whole day for a to date in any format, but keeps an explicit midnight', function(string $to, int $total) {
+    $day = new DateTimeImmutable('yesterday');
+    $file = $this->source . '-to.log';
+    ($this->write)($file, "{$day->format('Y-m-d')} 00:00:00 [web.INFO] [app] Start\n{$day->format('Y-m-d')} 23:59:59 [web.INFO] [app] End\n");
+    $to = preg_replace_callback('/\{(.+?)\}/', fn(array $match) => $day->format($match[1]), $to);
+
+    expect(($this->tools)()->searchLogs(file: $file, from: $day->format('Y-m-d'), to: $to)['total'])->toBe($total);
+})->with([
+    'ISO date' => ['{Y-m-d}', 2],
+    'named day' => ['yesterday', 2],
+    'weekday' => ['last {l}', 2],
+    'slashes' => ['{Y/m/d}', 2],
+    'compact date' => ['{Ymd}', 2],
+    'written date' => ['{j F Y}', 2],
+    'written date with its weekday' => ['{D, j M Y}', 2],
+    'date with an offset' => ['{Y-m-d}{P}', 2],
+    'midnight' => ['{Y-m-d} 00:00:00', 1],
+    'ISO midnight' => ['{Y-m-d}T00:00', 1],
+    'compact midnight' => ['{Ymd}000000', 1],
+    'midnight with dots' => ['{Y-m-d} 00.00', 1],
+    '12am' => ['{Y-m-d} 12am', 1],
+    'named midnight' => ['yesterday midnight', 1],
+    'hours from a named day' => ['today -24 hours', 1],
+]);
+
+it('includes the whole day for a to date that has no midnight', function() {
+    $timeZone = date_default_timezone_get();
+    $file = $this->source . '-dst.log';
+    ($this->write)($file, "2026-09-06 12:00:00 [web.INFO] [app] Noon\n");
+    // Clocks went from 00:00 to 01:00 here on this day.
+    date_default_timezone_set('America/Santiago');
+
+    try {
+        expect(($this->tools)()->searchLogs(file: $file, from: '2026-09-06', to: '2026-09-06')['total'])->toBe(1);
+    } finally {
+        date_default_timezone_set($timeZone);
+    }
+});
+
+it('masks known secrets that contain one another', function() {
+    putenv('TIMBER_TEST_SHORT_KEY=abcdefgh1234');
+    putenv('TIMBER_TEST_LONG_KEY=xyz-abcdefgh1234-xyz');
+    ($this->write)("{$this->source}.log", "2026-11-30 10:00:00 [web.INFO] [app] Long xyz-abcdefgh1234-xyz and short abcdefgh1234 end\n");
+
+    try {
+        expect(($this->messages)(($this->tools)()->searchLogs(file: "{$this->source}.log")))
+            ->toBe(['Long ' . str_repeat('•', 20) . ' and short ' . str_repeat('•', 12) . ' end']);
+    } finally {
+        putenv('TIMBER_TEST_SHORT_KEY');
+        putenv('TIMBER_TEST_LONG_KEY');
+    }
+});

@@ -49,7 +49,7 @@ class LogUtility extends Utility
         $componentSettings = [
             'logFiles' => $logFiles,
             'logDirectory' => realpath(Craft::getAlias('@storage/logs')) ?: Craft::getAlias('@storage/logs'),
-            'limit' => $settings->paginationLimit,
+            'limit' => $settings->getPageSize(),
             'socketPort' => $settings->socketPort,
             'socketToken' => $currentUser ? RealtimeToken::create($currentUser->id, $request->getHostInfo()) : '',
             'enableRealTimeUpdates' => $settings->enableRealTimeUpdates,
