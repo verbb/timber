@@ -261,14 +261,16 @@ export class TimberUtility {
         menu.addEventListener('pk-select', (event) => {
             const detail = (event as CustomEvent<{ value?: string }>).detail;
 
-            if (!detail?.value) {
-                return;
-            }
-
             // Keep checkbox menus open while Plugin Kit owns roving focus, typeahead,
             // and Enter/Space activation for the native dropdown items.
             event.preventDefault();
-            this.toggleFilterOption(type, detail.value);
+
+            // Only the “Select all” item has no value.
+            if (detail?.value) {
+                this.toggleFilterOption(type, detail.value);
+            } else {
+                this.filterSelectAll(type);
+            }
         });
 
         const trigger = document.createElement('button');
@@ -618,26 +620,23 @@ export class TimberUtility {
             return;
         }
 
-        const header = document.createElement('div');
+        // A menu item, because the menu's arrow keys skip anything else and Tab closes it.
+        const header = document.createElement('pk-dropdown-item');
         header.className = 'ti-filter-header';
 
         const headerLabel = document.createElement('span');
         headerLabel.className = 'ti-filter-header-label';
         // BEFORE hardcoded 'Level' on the category menu — fixed here.
-        headerLabel.textContent = label;
+        // Shown by CSS, because the menu's typeahead would match real text before any option.
+        headerLabel.dataset.text = label;
 
-        const selectAll = document.createElement('button');
-        selectAll.type = 'button';
+        const selectAll = document.createElement('span');
+        selectAll.slot = 'details';
         selectAll.className = 'ti-filter-header-button';
-        selectAll.textContent = this.filterSelectText(type);
-        selectAll.addEventListener('click', (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            this.filterSelectAll(type);
-        });
 
         header.append(headerLabel, selectAll);
         menu.appendChild(header);
+        this.syncFilterHeader(type);
 
         for (const option of options) {
             // Use the Kit item as the single hit target so its roving focus, typeahead,
@@ -694,10 +693,12 @@ export class TimberUtility {
 
     private syncFilterHeader(type: TimberFilterType): void {
         const menu = type === 'levels' ? this.levelMenu : this.categoryMenu;
-        const button = menu.querySelector('.ti-filter-header-button');
+        const header = menu.querySelector('.ti-filter-header');
+        const button = header?.querySelector<HTMLElement>('.ti-filter-header-button');
 
-        if (button) {
-            button.textContent = this.filterSelectText(type);
+        if (header && button) {
+            button.dataset.text = this.filterSelectText(type);
+            header.setAttribute('aria-label', this.filterSelectText(type));
         }
     }
 
