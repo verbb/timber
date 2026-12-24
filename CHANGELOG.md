@@ -18,6 +18,7 @@
 - Fix `timber_logs_search` not marking large gzip archives as `partial` when only their oldest entries were read.
 - Fix `timber_logs_search` returning a source’s entries file by file instead of in date order when its files cover the same period.
 - Fix MCP log searches holding two parsed files in memory at once when searching a source, which could exhaust PHP’s memory limit with large logs.
+- Fix real-time updates refusing every new connection once `timber/logs/run` has been idle for longer than the database keeps connections open.
 
 ## 2.2.0 - 2026-12-02
 
