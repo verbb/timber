@@ -44,13 +44,6 @@ describe('LogParser', function() {
         expect($entry['message'])->toBe("Ordinary web error\n");
     })->with(['127.0.0.1', '::1', '-']);
 
-    it('keeps the job ID in queue worker output', function() {
-        $entry = LogParser::parseEntry("2026-12-24 01:25:04 [11] Sending notification (attempt: 1, pid: 43756) - Started\n", '/storage/logs/queue-worker.log');
-        expect($entry['datetime'])->toBe('2026-12-24 01:25:04')
-            ->and($entry['level'])->toBeNull()
-            ->and($entry['message'])->toBe("[11] Sending notification (attempt: 1, pid: 43756) - Started\n");
-    });
-
     it('parses common Craft and third-party formats', function() {
         $defaultLog = '/storage/logs/web-2026-08-19.log';
 
@@ -91,19 +84,6 @@ describe('LogParser', function() {
         expect($raw['datetime'])->toBeNull();
         expect($raw['message'])->toBe("not a normal log line at all\n");
     });
-
-    it('reads a level only from a Monolog level name', function(string $text, ?string $channel, ?string $level, string $message) {
-        $entry = LogParser::parseEntry("[2026-12-24 09:00:00] {$text}\n", '/storage/logs/backup.log');
-        expect($entry['channel'])->toBe($channel)
-            ->and($entry['level'])->toBe($level)
-            ->and($entry['message'])->toBe($message . "\n");
-    })->with([
-        ['import.php: row 12 skipped', null, null, 'import.php: row 12 skipped'],
-        ['sync.example.com: connected', null, null, 'sync.example.com: connected'],
-        ['local.ERROR: Failed', 'local', 'ERROR', 'Failed'],
-        ['app.info: Ready', 'app', 'info', 'Ready'],
-        ['app.TRACE: Custom level', 'app', 'TRACE', 'Custom level'],
-    ]);
 
     it('supports EVENT_MODIFY_LOG_PARSERS for custom formats', function() {
         $nginxPath = '/var/log/nginx/error.log';

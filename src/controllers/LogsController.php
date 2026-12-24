@@ -60,8 +60,7 @@ class LogsController extends Controller
         /* @var \verbb\timber\models\Settings $settings */
         $settings = Timber::$plugin->getSettings();
         $maxPage = $settings->getMaxPageSize();
-        $defaultLimit = max(1, min((int)$settings->paginationLimit ?: 100, $maxPage));
-        $limit = (int)($limit ?? $defaultLimit);
+        $limit = (int)($limit ?? $settings->getPageSize());
         $limit = max(1, min($limit, $maxPage));
         $page = max(0, (int)$page);
 
