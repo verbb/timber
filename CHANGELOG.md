@@ -8,6 +8,7 @@
 - Fix ticking or unticking a level or category during a search also changing the filters for values the search had left out.
 - Fix a delete error staying on screen after the log file is deleted successfully on a second try.
 - Fix the log viewer saying a log has no entries, without a way back, after paging past the end of a file that has become shorter.
+- Fix searching the log file picker matching the server path in front of `@storage/logs`, which could leave every file listed.
 
 ## 2.2.0 - 2026-12-02
 

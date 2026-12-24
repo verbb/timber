@@ -74,7 +74,7 @@ export class TimberUtility {
     private wrap!: HTMLElement;
     private fileRow!: HTMLElement;
     private fileWrap!: HTMLElement;
-    private fileCombobox!: HTMLElement & { value?: string; open?: boolean };
+    private fileCombobox!: HTMLElementTagNameMap['pk-combobox'];
     private fileSize!: HTMLElement;
     private filtersRow!: HTMLElement;
     private levelWrap!: HTMLElement;
@@ -165,11 +165,10 @@ export class TimberUtility {
         this.fileWrap = document.createElement('div');
         this.fileWrap.className = 'ti-file-wrap';
 
-        this.fileCombobox = document.createElement('pk-combobox') as HTMLElement & {
-            value?: string;
-            open?: boolean;
-        };
+        this.fileCombobox = document.createElement('pk-combobox');
         this.fileCombobox.className = 'ti-file-combobox';
+        // Match the name on show. The default also matches the value, which is the server's full path.
+        this.fileCombobox.filter = (option, query) => option.getLabel().toLowerCase().includes(query);
         this.fileCombobox.setAttribute('width', 'full');
         this.fileCombobox.setAttribute('placeholder', Craft.t('timber', 'Select a log file'));
         this.fileCombobox.setAttribute('empty-message', Craft.t('timber', 'No log files available'));
