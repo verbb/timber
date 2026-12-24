@@ -22,6 +22,7 @@
 - Fix log entries from the same second showing oldest first when the log viewer is sorted newest first.
 - Fix the Logs utility taking much longer to open as the number of log files grows.
 - Fix gzip archives made by appending or joining several only showing the entries from the first one.
+- Fix a link such as `current.log` changing which permissions and included or excluded log files setting apply to the log it points to.
 
 ## 2.2.0 - 2026-12-02
 

@@ -407,6 +407,7 @@ class LogFiles
     {
         $normalized = [];
         $seen = [];
+        $links = [];
 
         foreach ($files as $file) {
             $path = is_string($file) ? $file : (string)($file['path'] ?? '');
@@ -417,14 +418,38 @@ class LogFiles
 
             $resolved = realpath($path);
 
-            if ($resolved === false || isset($seen[$resolved])) {
+            if ($resolved === false) {
                 continue;
             }
 
-            $seen[$resolved] = true;
             $compressed = (is_array($file) && isset($file['compressed']))
                 ? (bool)$file['compressed']
                 : str_ends_with(strtolower($path), '.gz');
+
+            if (isset($seen[$resolved])) {
+                $index = $seen[$resolved];
+
+                // A link such as `current.log` can come before the log it points to. Go back to the log's own name, as
+                // permissions and the include/exclude settings use it. A link's name still makes the log watchable.
+                if ($path === $resolved && isset($links[$index])) {
+                    $normalized[$index]['stem'] = (is_array($file) && ($file['stem'] ?? '') !== '')
+                        ? (string)$file['stem']
+                        : self::stem($path);
+                    $normalized[$index]['compressed'] = $compressed;
+                    $normalized[$index]['watchable'] = !$compressed
+                        && ($normalized[$index]['watchable'] || str_ends_with($path, '.log'));
+                    unset($links[$index]);
+                }
+
+                continue;
+            }
+
+            $index = count($normalized);
+            $seen[$resolved] = $index;
+
+            if (is_link($path)) {
+                $links[$index] = true;
+            }
 
             $normalized[] = [
                 'path' => $resolved,

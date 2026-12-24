@@ -175,3 +175,29 @@ it('marks the same files as deletable as the delete action allows', function() {
         $catalog->setValue(null, null);
     }
 });
+
+it('keeps a log’s own name when a link such as current.log points to it', function(string $target, string $link, string $stem) {
+    $dir = Craft::getAlias('@storage/logs');
+    $prefix = 'link' . bin2hex(random_bytes(4));
+    $catalog = new ReflectionProperty(LogFiles::class, 'allFiles');
+    file_put_contents("{$dir}/{$prefix}-{$target}", "Entry\n");
+    symlink("{$prefix}-{$target}", "{$dir}/{$prefix}-{$link}");
+
+    try {
+        $files = array_values(array_filter(LogFiles::findAll(true), fn(array $file) => str_contains($file['path'], $prefix)));
+
+        expect($files)->toHaveCount(1)
+            ->and(basename($files[0]['path']))->toBe("{$prefix}-{$target}")
+            ->and($files[0]['stem'])->toBe("{$prefix}-{$stem}")
+            ->and($files[0]['watchable'])->toBeTrue();
+    } finally {
+        unlink("{$dir}/{$prefix}-{$link}");
+        unlink("{$dir}/{$prefix}-{$target}");
+        $catalog->setValue(null, null);
+    }
+})->with([
+    'dated log' => ['web-2026-12-24.log', 'current.log', 'web'],
+    'link that sorts last' => ['web-2026-12-24.log', 'zz.log', 'web'],
+    'rotated name' => ['access.log-20261224', 'access.log', 'access'],
+    'target that isn’t a log name' => ['access_log', 'apache.log', 'apache'],
+]);
