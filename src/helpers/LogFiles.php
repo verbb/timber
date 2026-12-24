@@ -297,10 +297,8 @@ class LogFiles
     public static function canDelete(string $path): bool
     {
         $path = self::resolveCatalogPath($path);
-        $logsDir = realpath(Craft::getAlias('@storage/logs'));
 
-        return $path !== null && $logsDir !== false
-            && dirname(str_replace('\\', '/', $path)) === rtrim(str_replace('\\', '/', $logsDir), '/');
+        return $path !== null && self::_isDeletablePath($path, self::_deletableDirectory());
     }
 
     public static function isCompressed(string $path): bool
@@ -315,6 +313,7 @@ class LogFiles
     private static function _visible(?User $user, ?array $permissionLookup = null, bool $refresh = false): array
     {
         $visible = [];
+        $deletableDirectory = self::_deletableDirectory();
 
         foreach (self::findAll($refresh) as $file) {
             $path = self::_currentCatalogPath($file);
@@ -327,11 +326,24 @@ class LogFiles
                 'path' => $path,
                 'size' => filesize($path) ?: 0,
                 'id' => self::identifier($path),
-                'deletable' => self::canDelete($path),
+                // The path is already checked here. canDelete() would search the whole catalogue for each file.
+                'deletable' => self::_isDeletablePath($path, $deletableDirectory),
             ];
         }
 
         return $visible;
+    }
+
+    private static function _deletableDirectory(): ?string
+    {
+        $logsDir = realpath(Craft::getAlias('@storage/logs'));
+
+        return $logsDir === false ? null : rtrim(str_replace('\\', '/', $logsDir), '/');
+    }
+
+    private static function _isDeletablePath(string $path, ?string $directory): bool
+    {
+        return $directory !== null && dirname(str_replace('\\', '/', $path)) === $directory;
     }
 
     private static function _canViewFile(array $file, ?User $user, ?array $permissionLookup = null): bool

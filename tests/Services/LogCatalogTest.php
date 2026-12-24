@@ -152,3 +152,26 @@ it('skips folders it cannot open instead of failing', function() {
         $catalog->setValue(null, null);
     }
 });
+
+it('marks the same files as deletable as the delete action allows', function() {
+    $dir = Craft::getAlias('@storage/logs');
+    $prefix = 'deletable' . bin2hex(random_bytes(4));
+    $catalog = new ReflectionProperty(LogFiles::class, 'allFiles');
+    mkdir("{$dir}/{$prefix}");
+    file_put_contents("{$dir}/{$prefix}.log", "Entry\n");
+    file_put_contents("{$dir}/{$prefix}/{$prefix}.log", "Entry\n");
+
+    try {
+        LogFiles::findAll(true);
+        $user = craft\elements\User::find()->admin()->status(null)->one();
+        $files = array_values(array_filter(LogFiles::visible($user), fn(array $file) => str_contains($file['path'], $prefix)));
+
+        expect(array_column($files, 'deletable'))->toEqualCanonicalizing([true, false])
+            ->and(array_column($files, 'deletable'))->toBe(array_map(fn(array $file) => LogFiles::canDelete($file['path']), $files));
+    } finally {
+        unlink("{$dir}/{$prefix}/{$prefix}.log");
+        unlink("{$dir}/{$prefix}.log");
+        rmdir("{$dir}/{$prefix}");
+        $catalog->setValue(null, null);
+    }
+});

@@ -20,6 +20,7 @@
 - Fix MCP log searches holding two parsed files in memory at once when searching a source, which could exhaust PHP’s memory limit with large logs.
 - Fix real-time updates refusing every new connection once `timber/logs/run` has been idle for longer than the database keeps connections open.
 - Fix log entries from the same second showing oldest first when the log viewer is sorted newest first.
+- Fix the Logs utility taking much longer to open as the number of log files grows.
 
 ## 2.2.0 - 2026-12-02
 
