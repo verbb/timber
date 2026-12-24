@@ -201,3 +201,25 @@ it('keeps a log’s own name when a link such as current.log points to it', func
     'rotated name' => ['access.log-20261224', 'access.log', 'access'],
     'target that isn’t a log name' => ['access_log', 'apache.log', 'apache'],
 ]);
+
+it('finds logs that logrotate rotates hourly', function() {
+    $dir = Craft::getAlias('@storage/logs');
+    $stem = 'hourly' . bin2hex(random_bytes(4));
+    $names = ["{$stem}.log-2026122415", "{$stem}.log-2026122414.gz", "{$stem}.log-20261223"];
+    $catalog = new ReflectionProperty(LogFiles::class, 'allFiles');
+
+    foreach ($names as $name) {
+        file_put_contents("{$dir}/{$name}", str_ends_with($name, '.gz') ? gzencode("Entry\n") : "Entry\n");
+    }
+
+    try {
+        $files = array_filter(LogFiles::findAll(true), fn(array $file) => $file['stem'] === $stem);
+        expect(array_map('basename', array_column($files, 'path')))->toEqualCanonicalizing($names);
+    } finally {
+        foreach ($names as $name) {
+            unlink("{$dir}/{$name}");
+        }
+
+        $catalog->setValue(null, null);
+    }
+});
