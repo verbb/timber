@@ -21,6 +21,7 @@
 - Fix real-time updates refusing every new connection once `timber/logs/run` has been idle for longer than the database keeps connections open.
 - Fix log entries from the same second showing oldest first when the log viewer is sorted newest first.
 - Fix the Logs utility taking much longer to open as the number of log files grows.
+- Fix gzip archives made by appending or joining several only showing the entries from the first one.
 
 ## 2.2.0 - 2026-12-02
 

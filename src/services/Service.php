@@ -11,6 +11,7 @@ use craft\base\Component;
 
 use yii2mod\query\ArrayQuery;
 
+use Closure;
 use RuntimeException;
 use SplQueue;
 
@@ -235,20 +236,10 @@ class Service extends Component
         }
 
         if ($compressed) {
-            // Decode through the already verified descriptor. Reopening with gzopen()
-            // would create another path-resolution race after authorization.
-            $filter = @stream_filter_append($handle, 'zlib.inflate', STREAM_FILTER_READ, ['window' => 31]);
-
-            if ($filter === false) {
-                fclose($handle);
-
-                return [null, static fn() => null];
-            }
-
             // Gzip has no cheap tail seek — stream from the start and let readLogFile
             // stop at the byte budget (prefer truncated head over OOM on huge archives).
             return [
-                static fn(int $length) => fgets($handle, $length),
+                $this->_gzipLineReader($handle),
                 static fn() => fclose($handle),
             ];
         }
@@ -274,6 +265,94 @@ class Service extends Component
 
     // Private Methods
     // =========================================================================
+
+    /**
+     * An fgets() for gzip that reads every member, as `zcat` does. Appending to an archive or joining several
+     * adds members, and PHP's `zlib.inflate` stream filter stops after the first. This decodes through the
+     * already verified descriptor, because reopening with gzopen() would create another path-resolution race
+     * after authorization.
+     *
+     * @param resource $handle
+     */
+    private function _gzipLineReader($handle): Closure
+    {
+        $inflate = null;
+        $member = 0;
+        $input = '';
+        $buffer = '';
+        $offset = 0;
+        $ended = false;
+
+        $decodeMore = static function() use ($handle, &$inflate, &$member, &$input, &$buffer, &$offset, &$ended): bool {
+            while (!$ended) {
+                if (strlen($input) < 2 && !feof($handle)) {
+                    $input .= (string)fread($handle, 8192);
+                }
+
+                if ($input === '') {
+                    // Local files only return nothing at the end.
+                    break;
+                }
+
+                if ($inflate === null) {
+                    // Archives can end with padding, which isn't another member.
+                    if ($member > 0 && !str_starts_with($input, "\x1f\x8b")) {
+                        break;
+                    }
+
+                    $inflate = inflate_init(ZLIB_ENCODING_GZIP);
+                    $member++;
+                }
+
+                $consumed = inflate_get_read_len($inflate);
+                // Bad data raises a warning, which Craft throws in dev mode. Once a member has been read, keep its entries.
+                $output = $member > 1 ? @inflate_add($inflate, $input) : inflate_add($inflate, $input);
+
+                if ($output === false) {
+                    break;
+                }
+
+                if (inflate_get_status($inflate) === ZLIB_STREAM_END) {
+                    $input = substr($input, inflate_get_read_len($inflate) - $consumed);
+                    $inflate = null;
+                } else {
+                    $input = '';
+                }
+
+                if ($output !== '') {
+                    $buffer = substr($buffer, $offset) . $output;
+                    $offset = 0;
+
+                    return true;
+                }
+            }
+
+            $ended = true;
+
+            return false;
+        };
+
+        return static function(int $length) use ($decodeMore, &$buffer, &$offset): string|false {
+            while (true) {
+                $wanted = min($length - 1, strlen($buffer) - $offset);
+                $lineLength = strcspn($buffer, "\n", $offset, $wanted);
+
+                if ($lineLength < $wanted) {
+                    $lineLength++;
+                } elseif ($wanted < $length - 1 && $decodeMore()) {
+                    continue;
+                }
+
+                if ($lineLength === 0) {
+                    return false;
+                }
+
+                $offset += $lineLength;
+
+                return substr($buffer, $offset - $lineLength, $lineLength);
+            }
+        };
+    }
 
     /**
      * Identity for stable-file cache keys, including replacement and metadata changes.
