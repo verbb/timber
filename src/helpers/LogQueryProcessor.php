@@ -16,6 +16,24 @@ class LogQueryProcessor extends QueryProcessor
     private const MESSAGE_SORT_BYTES = 250;
 
 
+    // Public Methods
+    // =========================================================================
+
+    public function process($query): array
+    {
+        // The parent keeps what it's given, and the query keeps this processor. Pass only the parts it reads, because
+        // that loop would hold the whole log in memory until PHP next looks for unused objects.
+        return parent::process((object)[
+            'from' => $query->from,
+            'where' => $query->where,
+            'orderBy' => $query->orderBy,
+            'limit' => $query->limit,
+            'offset' => $query->offset,
+            'primaryKeyName' => $query->primaryKeyName,
+        ]);
+    }
+
+
     // Protected Methods
     // =========================================================================
 
