@@ -313,3 +313,27 @@ describe.each(['levels', 'categories'] as const)('%s changed during a search', (
         expect(utility[type]).toBeNull();
     });
 });
+
+describe.each([
+    ['nothing', {}, false, ''],
+    ['a log that could not be read', { error: true, errorMessage: 'Unreadable' }, true, 'Unreadable'],
+])('Retrying a failed delete with %s behind it', (_name, state, error, message) => {
+    it.each(['single', 'all'])('clears the %s delete error once the retry succeeds', async (mode) => {
+        const { utility, request } = makeUtility({ success: true, deleted: ['/logs/other.log'] });
+        vi.stubGlobal('confirm', () => true);
+        Object.assign(Craft, { t: (_category: string, text: string) => text });
+        Object.assign(utility, state);
+        const remove = () => mode === 'single' ? utility['deleteLog']('/logs/other.log') : utility['deleteAllLogs']();
+
+        request.mockRejectedValueOnce({ response: { data: { message: 'Unable to delete.' } } });
+        request.mockRejectedValueOnce({ response: { data: { message: 'Unable to delete.' } } });
+        await remove();
+        await remove();
+        expect(utility['errorMessage']).toBe('Unable to delete.');
+
+        await remove();
+        expect(utility['error']).toBe(error);
+        expect(utility['errorMessage']).toBe(message);
+        expect(utility['logFile']).toBe('/logs/raw.log');
+    });
+});

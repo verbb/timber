@@ -6,6 +6,7 @@
 - Fix the Logs utility and Craft’s user permission screens failing when `storage/logs` contains a folder that PHP can’t open.
 - Fix the log file picker showing no selection, or ignoring the file picked, after its text is cleared.
 - Fix ticking or unticking a level or category during a search also changing the filters for values the search had left out.
+- Fix a delete error staying on screen after the log file is deleted successfully on a second try.
 
 ## 2.2.0 - 2026-12-02
 

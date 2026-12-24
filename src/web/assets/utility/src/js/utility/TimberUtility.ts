@@ -65,6 +65,9 @@ export class TimberUtility {
     private loading = false;
     private error = false;
     private errorMessage = '';
+    private deleteFailed = false;
+    /** The open log's own read error, while a delete error is shown over it. */
+    private readErrorMessage: string | null = null;
     private pendingLogFile: string | null = null;
     private pendingFilterMenuRebuilds = new Set<TimberFilterType>();
 
@@ -943,6 +946,28 @@ export class TimberUtility {
         this.loading = false;
         this.error = false;
         this.errorMessage = '';
+        this.deleteFailed = false;
+    }
+
+    private showDeleteError(error: unknown): void {
+        if (!this.deleteFailed) {
+            this.readErrorMessage = this.error ? this.errorMessage : null;
+        }
+
+        this.deleteFailed = true;
+        this.error = true;
+        this.errorMessage = escapeHtml(String(get(error, 'response.data.message') ?? error));
+    }
+
+    /** A successful retry clears the last delete error, but not a read error the open log already had. */
+    private clearDeleteError(): void {
+        if (!this.deleteFailed) {
+            return;
+        }
+
+        this.deleteFailed = false;
+        this.error = this.readErrorMessage !== null;
+        this.errorMessage = this.readErrorMessage ?? '';
     }
 
     private async deleteLog(file: string): Promise<void> {
@@ -967,12 +992,12 @@ export class TimberUtility {
                 this.clearSelectedLog();
             }
 
+            this.clearDeleteError();
             this.syncFileTrigger();
             this.rebuildFileOptions();
             this.renderBody();
         } catch (error) {
-            this.error = true;
-            this.errorMessage = escapeHtml(String(get(error, 'response.data.message') ?? error));
+            this.showDeleteError(error);
             this.renderBody();
         } finally {
             this.deleteLoading = '';
@@ -1009,6 +1034,7 @@ export class TimberUtility {
                 this.clearSelectedLog();
             }
 
+            this.clearDeleteError();
             this.syncFileTrigger();
             this.rebuildFileOptions();
             this.renderBody();
@@ -1026,8 +1052,7 @@ export class TimberUtility {
                 this.rebuildFileOptions();
             }
 
-            this.error = true;
-            this.errorMessage = escapeHtml(String(get(error, 'response.data.message') ?? error));
+            this.showDeleteError(error);
             this.renderBody();
         }
     }
@@ -1083,6 +1108,7 @@ export class TimberUtility {
         this.error = false;
         this.loading = true;
         this.errorMessage = '';
+        this.deleteFailed = false;
         this.renderBody();
 
         // Most updates shrink the result set — reset page unless paginating.
@@ -1135,6 +1161,7 @@ export class TimberUtility {
 
             this.error = true;
             this.errorMessage = escapeHtml(String(get(error, 'response.data.message') ?? error));
+            this.deleteFailed = false;
 
             const errorDetail = get(error, 'response.data.error');
             const file1 = get(error, 'response.data.file');
