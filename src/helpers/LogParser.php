@@ -148,8 +148,9 @@ class LogParser
                 ['datetime', 'level', 'category', 'message'],
             ),
             // Monolog — [2024-01-15T10:30:45+00:00] channel.INFO: message
+            // Only level names, as other text can have this shape, such as "import.php: message".
             self::parser(
-                '/^\[(?P<datetime>[^\]]+)\] (?P<channel>[\w\.-]+)\.(?P<level>\w+): (?P<message>.*)/s',
+                '/^\[(?P<datetime>[^\]]+)\] (?P<channel>[\w\.-]+)\.(?P<level>[A-Z][A-Z\d_]*|(?i:debug|info|notice|warn(?:ing)?|error|critical|alert|emergency)): (?P<message>.*)/s',
                 ['datetime', 'channel', 'level', 'message'],
             ),
             // Formie-style — 2026-04-14 14:15:37 [ERROR] message

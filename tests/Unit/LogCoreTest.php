@@ -92,6 +92,19 @@ describe('LogParser', function() {
         expect($raw['message'])->toBe("not a normal log line at all\n");
     });
 
+    it('reads a level only from a Monolog level name', function(string $text, ?string $channel, ?string $level, string $message) {
+        $entry = LogParser::parseEntry("[2026-12-24 09:00:00] {$text}\n", '/storage/logs/backup.log');
+        expect($entry['channel'])->toBe($channel)
+            ->and($entry['level'])->toBe($level)
+            ->and($entry['message'])->toBe($message . "\n");
+    })->with([
+        ['import.php: row 12 skipped', null, null, 'import.php: row 12 skipped'],
+        ['sync.example.com: connected', null, null, 'sync.example.com: connected'],
+        ['local.ERROR: Failed', 'local', 'ERROR', 'Failed'],
+        ['app.info: Ready', 'app', 'info', 'Ready'],
+        ['app.TRACE: Custom level', 'app', 'TRACE', 'Custom level'],
+    ]);
+
     it('supports EVENT_MODIFY_LOG_PARSERS for custom formats', function() {
         $nginxPath = '/var/log/nginx/error.log';
 
