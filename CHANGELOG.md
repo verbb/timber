@@ -28,6 +28,7 @@
 - Fix MCP text searches being several times slower when an environment variable holds a long secret, such as a private key.
 - Fix the log viewer showing one entry per page when the pagination limit was set to 0 before upgrading.
 - Fix the settings page not saying why it can’t save when the WebSocket port is invalid and real-time updates are off.
+- Fix **Download all logs** showing a blank server error, without naming the file, when one of the logs can’t be read.
 
 ## 2.2.0 - 2026-12-02
 

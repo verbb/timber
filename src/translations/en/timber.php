@@ -45,6 +45,7 @@ return [
   'User not authorized to delete log.' => 'User not authorized to delete log.',
   'User not authorized to download log.' => 'User not authorized to download log.',
   'User not authorized to view this log.' => 'User not authorized to view this log.',
+  'Unable to read “{file}”. Check its permissions and try again.' => 'Unable to read “{file}”. Check its permissions and try again.',
   'View all log files' => 'View all log files',
   'View “{file}” logs' => 'View “{file}” logs',
   'WebSocket Port' => 'WebSocket Port',

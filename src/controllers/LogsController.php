@@ -241,7 +241,7 @@ class LogsController extends Controller
                 $source = $path === null ? false : LogFiles::openForReading($path);
 
                 if ($source === false) {
-                    throw new Exception('Cannot read log for archive: ' . basename($file['path']));
+                    throw new ServerErrorHttpException(Craft::t('timber', 'Unable to read “{file}”. Check its permissions and try again.', ['file' => basename($file['path'])]));
                 }
 
                 $stagedPath = tempnam(Craft::$app->getPath()->getTempPath(), 'timber-log-');
