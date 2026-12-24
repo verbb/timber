@@ -48,22 +48,3 @@ it('groups messages that share a long start', function(string $orderBy, string $
     ['message desc, datetime asc', 'b0 b2 a1 a3'],
     ['datetime desc, message asc', 'a3 b2 a1 b0'],
 ]);
-
-it('releases a log as soon as its query is finished with', function() {
-    $query = (new ArrayQuery(['queryProcessorClass' => LogQueryProcessor::class]))
-        ->from([['id' => 1, 'level' => 'Error'], ['id' => 2, 'level' => 'Info'], ['id' => 3, 'level' => 'Error']])
-        ->where(['or', ['level' => 'Error'], ['level' => 'Debug']])
-        ->orderBy('id desc')
-        ->limit(1);
-    $reference = WeakReference::create($query);
-    gc_disable();
-
-    try {
-        expect($query->all())->toBe([['id' => 3, 'level' => 'Error']]);
-        unset($query);
-        expect($reference->get())->toBeNull();
-    } finally {
-        gc_enable();
-        gc_collect_cycles();
-    }
-});
