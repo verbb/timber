@@ -11,6 +11,7 @@
 - Fix searching the log file picker matching the server path in front of `@storage/logs`, which could leave every file listed.
 - Fix “Select all” and “Deselect all” in the log viewer’s filter menus not being reachable by keyboard.
 - Fix the log file picker saying no log files are available when a search doesn’t match any.
+- Fix a log without levels or categories opening oldest first after sorting another log by **Level** or **Category**.
 
 ## 2.2.0 - 2026-12-02
 

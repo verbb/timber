@@ -1161,6 +1161,15 @@ export class TimberUtility {
                 return;
             }
 
+            // A sort kept from another log can use a column this one doesn't have, which would leave it oldest first.
+            if (this.logs.length
+                && ((!this.supportsLevel && this.orderBy.startsWith('level'))
+                    || (!this.supportsCategory && this.orderBy.startsWith('category')))) {
+                this.orderBy = 'datetime desc';
+                await this.fetchLog(false);
+                return;
+            }
+
             this.syncFilterVisibility();
             this.scheduleFilterMenuRebuild('levels');
             this.scheduleFilterMenuRebuild('categories');

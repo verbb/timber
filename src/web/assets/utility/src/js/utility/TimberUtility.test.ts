@@ -351,3 +351,16 @@ it.each([
     expect(utility['logs']).toEqual([{ message: 'Entry' }]);
     expect(utility['loading']).toBe(false);
 });
+
+it.each([
+    ['level desc', { supportsLevel: false, supportsCategory: true }, ['level desc', 'datetime desc']],
+    ['category asc', { supportsLevel: true, supportsCategory: false }, ['category asc', 'datetime desc']],
+    ['level desc', { supportsLevel: true, supportsCategory: false }, ['level desc']],
+    ['message asc', { supportsLevel: false, supportsCategory: false }, ['message asc']],
+])('only keeps the sort "%s" when the log has its column', async (orderBy, supports, expected) => {
+    const { utility, request } = makeUtility({ logs: [{ message: 'Entry' }], info: {}, ...supports });
+    Object.assign(utility, { orderBy });
+    await utility['fetchLog']();
+    expect(request.mock.calls.map((call) => call[2].data.orderBy)).toEqual(expected);
+    expect(utility['loading']).toBe(false);
+});
