@@ -24,6 +24,7 @@
 - Fix gzip archives made by appending or joining several only showing the entries from the first one.
 - Fix a link such as `current.log` changing which permissions and included or excluded log files setting apply to the log it points to.
 - Fix logs that logrotate rotates hourly, such as `web.log-2026122415`, not being listed.
+- Fix `timber/logs/watch` leaving its `tail` processes running after it’s stopped on macOS.
 
 ## 2.2.0 - 2026-12-02
 
