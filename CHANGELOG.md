@@ -17,6 +17,7 @@
 - Fix MCP log searches masking method names and line numbers in stack traces when a class or file name contains a word such as “token” or “session”.
 - Fix `timber_logs_search` not marking large gzip archives as `partial` when only their oldest entries were read.
 - Fix `timber_logs_search` returning a source’s entries file by file instead of in date order when its files cover the same period.
+- Fix MCP log searches holding two parsed files in memory at once when searching a source, which could exhaust PHP’s memory limit with large logs.
 
 ## 2.2.0 - 2026-12-02
 

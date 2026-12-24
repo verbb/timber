@@ -153,6 +153,9 @@ class LogMcpTools
         $total = 0;
 
         foreach ($files as $logFile) {
+            // Release the previous file's entries first, so a source search needs no more memory than its largest file.
+            $logs = null;
+
             try {
                 $logs = Timber::$plugin->getService()->getLogs($logFile['path'], true)->all();
             } catch (RuntimeException) {
