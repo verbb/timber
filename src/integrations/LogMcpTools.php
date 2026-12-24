@@ -3,7 +3,6 @@ namespace verbb\timber\integrations;
 
 use verbb\timber\Timber;
 use verbb\timber\helpers\LogFiles;
-use verbb\timber\models\Settings;
 use verbb\timber\utilities\LogUtility;
 
 use Craft;
@@ -341,18 +340,11 @@ class LogMcpTools
 
     /**
      * Whether Timber parsed only part of a file. Large plain files are read from the end within the read
-     * budget, and a parse keeps at most MAX_PARSED_ENTRIES entries.
+     * budget and archives from the start, and a parse keeps at most MAX_PARSED_ENTRIES entries.
      */
     private function _isPartial(array $file, int $entryCount): bool
     {
-        /* @var Settings $settings */
-        $settings = Timber::$plugin->getSettings();
-
-        if ($entryCount >= self::MAX_PARSED_ENTRIES) {
-            return true;
-        }
-
-        return !$file['compressed'] && $file['size'] > $settings->getMaxLogReadBytes();
+        return $entryCount >= self::MAX_PARSED_ENTRIES || Timber::$plugin->getService()->exceedsReadLimit($file['path']);
     }
 
     private function _entry(array $log, string $file, ?string $message, int $messageLength): array

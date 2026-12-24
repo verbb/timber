@@ -222,6 +222,21 @@ it('finds logs created after the first call in the same process', function() {
         ->and(($this->messages)($tools->searchLogs(file: basename($path))))->toBe(['Today']);
 });
 
+it('marks a file as partial when it holds more than the read limit', function() {
+    Timber::$plugin->setSettings(['maxLogReadBytes' => 1_048_576]);
+    $lines = array_map(fn(int $i) => sprintf("2026-11-30 10:%02d:%02d [web.INFO] [app] Entry %d %s\n", intdiv($i, 60), $i % 60, $i, str_repeat('x', 1000)), range(1, 1500));
+
+    ($this->write)("{$this->source}-large.log", implode('', $lines));
+    ($this->write)("{$this->source}-large.log.1.gz", gzencode(implode('', $lines)));
+    ($this->write)("{$this->source}-small.log.1.gz", gzencode(implode('', array_slice($lines, 0, 5))));
+
+    $partial = fn(string $name) => ($this->tools)()->searchLogs(file: $this->source . $name, limit: 1)['files'][0]['partial'];
+
+    expect($partial('-large.log'))->toBeTrue()
+        ->and($partial('-large.log.1.gz'))->toBeTrue()
+        ->and($partial('-small.log.1.gz'))->toBeFalse();
+});
+
 it('masks sensitive values in log messages', function() {
     $_SERVER['TIMBER_MCP_TEST_API_KEY'] = 'sk-live-0123456789';
 
