@@ -14,6 +14,7 @@
 - Fix a log without levels or categories opening oldest first after sorting another log by **Level** or **Category**.
 - Fix `timber_logs_list` and `timber_logs_search` not finding log files created after an `mcp/serve` session first read the logs.
 - Fix `timber_logs_search` leaving out most of the last day when `to` is a date such as `yesterday` or `23 December 2026`.
+- Fix MCP log searches masking method names and line numbers in stack traces when a class or file name contains a word such as “token” or “session”.
 
 ## 2.2.0 - 2026-12-02
 

@@ -253,6 +253,48 @@ it('masks sensitive values in log messages', function() {
     expect(($this->tools)()->searchLogs(file: "{$this->source}.log", query: 'hunter2')['total'])->toBe(0);
 });
 
+it('keeps method names and line numbers readable in stack traces', function() {
+    $trace = implode("\n", [
+        'Unexpected token in /var/www/vendor/twig/twig/src/TokenStream.php:77',
+        'Stack trace:',
+        "#0 /var/www/modules/Foo.php(12): craft\\helpers\\Session::get('x')",
+        '#1 /var/www/modules/Bar.php(33): modules\\auth\\Token::refresh()',
+        '#2 templates/account/reset-password.twig:4',
+    ]);
+    ($this->write)("{$this->source}.log", "2026-11-30 10:00:00 [web.ERROR] [app] {$trace}\n2026-11-30 10:00:01 [web.ERROR] [app] Token: abc123secret, session:98765432\n");
+
+    $result = ($this->tools)()->searchLogs(file: "{$this->source}.log", order: 'oldest');
+
+    expect($result['entries'][0]['message'])->toBe($trace)
+        ->and($result['entries'][1]['message'])->toBe('Token: ' . str_repeat('•', 12) . ', session:' . str_repeat('•', 8))
+        ->and(($this->tools)()->searchLogs(file: "{$this->source}.log", query: 'Session::get')['total'])->toBe(1);
+});
+
+it('still masks credentials beside method names and colons', function(string $message, string $expected) {
+    ($this->write)("{$this->source}.log", "2026-11-30 10:00:00 [web.ERROR] [app] {$message}\n");
+
+    expect(($this->messages)(($this->tools)()->searchLogs(file: "{$this->source}.log")))->toBe([$expected])
+        ->and(($this->tools)()->searchLogs(file: "{$this->source}.log", query: 'S3CRETval')['total'])->toBe(0);
+})->with([
+    ['modules\auth\Client::request: token=S3CRETval', 'modules\auth\Client::request: token=•••••••••'],
+    ['Client::request: password=S3CRETval, retrying', 'Client::request: password=•••••••••, retrying'],
+    ['Client::login: apiKey: S3CRETval', 'Client::login: apiKey: •••••••••'],
+    ['Token::login: https://x.test/?token=S3CRETval&a=1', 'Token::login: https://x.test/?token=•••••••••&a=1'],
+    ['Token::refresh(secret=S3CRETval)', 'Token::refresh(secret=•••••••••)'],
+    ['password=:S3CRETval', 'password=••••••••••'],
+    ['password: :S3CRETval', 'password: ••••••••••'],
+]);
+
+it('masks the rest of a very long run of colons', function() {
+    ($this->write)("{$this->source}.log", '2026-11-30 10:00:00 [web.ERROR] [app] ' . str_repeat('a::', 50_000) . "S3CRETval
+");
+
+    [$message] = ($this->messages)(($this->tools)()->searchLogs(file: "{$this->source}.log"));
+
+    expect($message)->toStartWith(str_repeat('a::', 21) . '•')
+        ->and(($this->tools)()->searchLogs(file: "{$this->source}.log", query: 'S3CRETval')['total'])->toBe(0);
+});
+
 it('lists and searches logs over the mcp/serve stdio server', function() {
     ($this->write)("{$this->source}.log", "2026-11-30 10:00:00 [web.ERROR] [app] Payment failed for password=stdio-secret-value\n");
     $admin = AdminUser::findAdmin();

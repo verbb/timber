@@ -40,6 +40,7 @@ class LogMcpTools
     private const MAX_RESPONSE_CHARACTERS = 100_000;
     private const MAX_SOURCE_FILES = 10;
     private const MAX_CATEGORY_FACETS = 50;
+    private const MAX_PAIR_DEPTH = 20;
     private const MIN_SECRET_LENGTH = 6;
 
     // Matches Service::MAX_PARSED_ENTRIES, the point where a parse stops keeping older entries.
@@ -444,11 +445,32 @@ class LogMcpTools
             $text,
         ) ?? $text;
 
-        // Query strings, headers and other pairs: token=value, X-Api-Key: value
+        return $this->_redactPairs($text);
+    }
+
+    /** Query strings, headers and other pairs: token=value, X-Api-Key: value */
+    private function _redactPairs(string $text, int $depth = 0): string
+    {
         return preg_replace_callback(
             '/(?<![\w\-])([A-Za-z_][\w.\-]{0,99})([ \t]*[=:][ \t]*)(?![=>\/])("[^"\r\n]*"|\'[^\'\r\n]*\'|[^\s&,;\'"<>)\]}]+)/',
-            function(array $match): string {
+            function(array $match) use ($depth): string {
                 $value = $match[3];
+
+                if ($match[2] === ':') {
+                    // A second colon is a static call, such as Token::refresh(). Its arguments can still hold pairs.
+                    // Real calls don't nest this way, so mask the rest if it goes on, before it exhausts the stack.
+                    if ($value[0] === ':') {
+                        $rest = substr($value, 1);
+
+                        return $match[1] . '::' . ($depth < self::MAX_PAIR_DEPTH ? $this->_redactPairs($rest, $depth + 1) : $this->_mask($rest));
+                    }
+
+                    // Keep line numbers in stack traces, such as Session.php:153.
+                    if (preg_match('/\.(?:php|twig|html?|js|ts|css)$/i', $match[1]) && preg_match('/^\d+(?::\d+)?[.:]?$/', $value)) {
+                        return $match[0];
+                    }
+                }
+
                 $quote = in_array($value[0], ['"', "'"], true) ? $value[0] : '';
                 $inner = $quote !== '' ? substr($value, 1, -1) : $value;
 
