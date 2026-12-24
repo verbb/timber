@@ -171,7 +171,6 @@ export class TimberUtility {
         this.fileCombobox.filter = (option, query) => option.getLabel().toLowerCase().includes(query);
         this.fileCombobox.setAttribute('width', 'full');
         this.fileCombobox.setAttribute('placeholder', Craft.t('timber', 'Select a log file'));
-        this.fileCombobox.setAttribute('empty-message', Craft.t('timber', 'No log files available'));
         this.fileCombobox.setAttribute('aria-label', Craft.t('timber', 'Log File'));
 
         this.fileSize = document.createElement('span');
@@ -433,6 +432,10 @@ export class TimberUtility {
 
     private rebuildFileOptions(): void {
         this.fileCombobox.querySelectorAll(':scope > pk-option').forEach((option) => option.remove());
+        // With files to list, the picker is only ever empty because of its search.
+        this.fileCombobox.setAttribute('empty-message', this.proxyLogFiles.length
+            ? Craft.t('timber', 'No log files match')
+            : Craft.t('timber', 'No log files available'));
 
         for (const item of this.proxyLogFiles) {
             const row = document.createElement('pk-option') as HTMLElement & {
