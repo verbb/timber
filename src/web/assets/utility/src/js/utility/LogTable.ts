@@ -278,8 +278,8 @@ export class LogTable {
             toggle.addEventListener('click', (event) => {
                 event.stopPropagation();
                 this.toggleDetail(index);
-                // Rendering replaces the row; restore focus for repeated Enter/Space use.
-                this.table.querySelectorAll<HTMLButtonElement>('.ti-log-toggle')[index]?.focus();
+                // Safari doesn't focus a button that's clicked.
+                toggle.focus();
             });
             messageTd.appendChild(toggle);
             row.appendChild(messageTd);
@@ -287,27 +287,33 @@ export class LogTable {
             group.appendChild(row);
 
             if (expanded) {
-                const detailRow = document.createElement('tr');
-                detailRow.className = 'ti-tbody-detail-row';
-                detailRow.id = `timber-log-detail-${index}`;
-                const detailTd = document.createElement('td');
-                detailTd.colSpan = this.detailColspan();
-                const pre = document.createElement('pre');
-                pre.className = 'log-detail';
-                pre.dir = 'auto';
-                pre.innerHTML = messageHtml;
-
-                if (typeof log.context === 'string' && log.context !== '') {
-                    pre.appendChild(document.createTextNode('\n\n' + log.context));
-                }
-
-                detailTd.appendChild(pre);
-                detailRow.appendChild(detailTd);
-                group.appendChild(detailRow);
+                group.appendChild(this.createDetailRow(index));
             }
 
             this.table.appendChild(group);
         }
+    }
+
+    private createDetailRow(index: number): HTMLTableRowElement {
+        const log = this.props.logs[index];
+        const detailRow = document.createElement('tr');
+        detailRow.className = 'ti-tbody-detail-row';
+        detailRow.id = `timber-log-detail-${index}`;
+        const detailTd = document.createElement('td');
+        detailTd.colSpan = this.detailColspan();
+        const pre = document.createElement('pre');
+        pre.className = 'log-detail';
+        pre.dir = 'auto';
+        pre.innerHTML = markSearchHits(log.message || '', this.props.searchText);
+
+        if (typeof log.context === 'string' && log.context !== '') {
+            pre.appendChild(document.createTextNode('\n\n' + log.context));
+        }
+
+        detailTd.appendChild(pre);
+        detailRow.appendChild(detailTd);
+
+        return detailRow;
     }
 
     private createLevelIcon(levelKey: string): HTMLElement | null {
@@ -395,13 +401,20 @@ export class LogTable {
     // -------------------------------------------------------------------------
 
     private toggleDetail(index: number): void {
-        if (this.toggledLogs.has(index)) {
-            this.toggledLogs.delete(index);
-        } else {
-            this.toggledLogs.add(index);
-        }
+        const expanded = !this.toggledLogs.has(index);
+        // Change only this entry, because replacing the rows would clear text selected in them.
+        const group = this.table.querySelectorAll('tbody.ti-tbody')[index];
 
-        this.renderRows();
+        group.classList.toggle('is-active', expanded);
+        group.querySelector('.ti-log-toggle')?.setAttribute('aria-expanded', String(expanded));
+
+        if (expanded) {
+            this.toggledLogs.add(index);
+            group.appendChild(this.createDetailRow(index));
+        } else {
+            this.toggledLogs.delete(index);
+            group.querySelector('.ti-tbody-detail-row')?.remove();
+        }
     }
 
     private sortIconClass(column: SortColumn, orderBy: string): string {

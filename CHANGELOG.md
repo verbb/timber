@@ -34,6 +34,7 @@
 - Fix job IDs in queue worker output showing as log levels.
 - Fix log lines that start with a file name or domain losing it from the message.
 - Fix log messages showing only their end, and stack traces being scrambled, when the control panel language reads right to left.
+- Fix text selected in a log row being cleared before it can be copied.
 
 ## 2.2.0 - 2026-12-02
 
