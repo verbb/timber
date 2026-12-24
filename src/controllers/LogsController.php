@@ -5,6 +5,7 @@ use verbb\timber\Timber;
 use verbb\timber\helpers\LogFiles;
 
 use Craft;
+use craft\helpers\App;
 use craft\helpers\FileHelper;
 use craft\helpers\StringHelper;
 use craft\web\Controller;
@@ -220,6 +221,9 @@ class LogsController extends Controller
         if (count($files) > self::MAX_DOWNLOAD_FILES || $totalBytes > self::MAX_DOWNLOAD_BYTES) {
             throw new BadRequestHttpException(Craft::t('timber', 'The selected logs are too large to download together. Download individual files instead.'));
         }
+
+        // Compressing a large set can take longer than PHP allows, and a timeout would leave its copies behind.
+        App::maxPowerCaptain();
 
         $zipPath = Craft::$app->getPath()->getTempPath() . '/' . StringHelper::UUID() . '.zip';
         $zip = new ZipArchive();
