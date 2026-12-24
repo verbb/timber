@@ -1151,6 +1151,13 @@ export class TimberUtility {
             this.supportsLevel = Boolean(response.data.supportsLevel);
             this.supportsCategory = Boolean(response.data.supportsCategory);
 
+            // The file can shrink between pages. Show its last page instead of calling it empty.
+            if (!this.logs.length && this.currentPage > 0 && this.pageInfo.totalCount) {
+                this.currentPage = Math.min(this.currentPage, Math.ceil(this.pageInfo.totalCount / this.settings.limit)) - 1;
+                await this.fetchLog(false);
+                return;
+            }
+
             this.syncFilterVisibility();
             this.scheduleFilterMenuRebuild('levels');
             this.scheduleFilterMenuRebuild('categories');

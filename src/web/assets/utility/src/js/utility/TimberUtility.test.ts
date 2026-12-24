@@ -337,3 +337,17 @@ describe.each([
         expect(utility['logFile']).toBe('/logs/raw.log');
     });
 });
+
+it.each([
+    [150, 5, 1],
+    [90, 1, 0],
+])('shows the last page when a log shrinks to %i entries before page %i loads', async (totalCount, currentPage, lastPage) => {
+    const { utility, request } = makeUtility({ logs: [{ message: 'Entry' }], info: {}, pagination: { totalCount } });
+    request.mockResolvedValueOnce({ data: { logs: [], info: {}, pagination: { totalCount } } });
+    Object.assign(utility, { currentPage });
+    await utility['fetchLog'](false);
+    expect(request.mock.calls.map((call) => call[2].data.page)).toEqual([currentPage, lastPage]);
+    expect(utility['currentPage']).toBe(lastPage);
+    expect(utility['logs']).toEqual([{ message: 'Entry' }]);
+    expect(utility['loading']).toBe(false);
+});
