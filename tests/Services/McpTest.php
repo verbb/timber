@@ -237,6 +237,40 @@ it('marks a file as partial when it holds more than the read limit', function() 
         ->and($partial('-small.log.1.gz'))->toBeFalse();
 });
 
+it('merges entries by time when files in a source overlap', function() {
+    foreach (['a', 'b'] as $folder) {
+        @mkdir("{$this->logsDir}/{$this->source}-{$folder}");
+    }
+
+    try {
+        ($this->write)("{$this->source}-a/{$this->source}.log", "2026-11-30 09:00:00 [web.INFO] [app] A 09:00\n2026-11-30 17:59:00 [web.INFO] [app] A 17:59\n", time() - 120);
+        ($this->write)("{$this->source}-b/{$this->source}.log", "2026-11-30 08:00:00 [web.INFO] [app] B 08:00\n2026-11-30 18:00:00 [web.INFO] [app] B 18:00\n", time() - 60);
+
+        $search = fn(array $args = []) => ($this->tools)()->searchLogs(...['source' => $this->source, ...$args]);
+
+        expect(($this->messages)($search()))->toBe(['B 18:00', 'A 17:59', 'A 09:00', 'B 08:00'])
+            ->and(($this->messages)($search(['order' => 'oldest'])))->toBe(['B 08:00', 'A 09:00', 'A 17:59', 'B 18:00'])
+            ->and(($this->messages)($search(['limit' => 2])))->toBe(['B 18:00', 'A 17:59'])
+            ->and(($this->messages)($search(['limit' => 2, 'offset' => 1])))->toBe(['A 17:59', 'A 09:00'])
+            ->and($search(['limit' => 2, 'offset' => 1]))->toMatchArray(['total' => 4, 'truncated' => true, 'nextOffset' => 3]);
+
+        // Enough entries to merge in batches, alternating between the files.
+        foreach (['a' => 0, 'b' => 1] as $folder => $odd) {
+            $lines = array_map(fn(int $i) => date('Y-m-d H:i:s', 1_790_000_000 + $i * 2 + $odd) . ' [web.INFO] [app] Entry ' . ($i * 2 + $odd), range(0, 1499));
+            ($this->write)("{$this->source}-{$folder}/{$this->source}.log", implode("\n", $lines) . "\n", time() - 60);
+        }
+
+        expect(($this->messages)($search(['limit' => 3])))->toBe(['Entry 2999', 'Entry 2998', 'Entry 2997'])
+            ->and(($this->messages)($search(['limit' => 3, 'offset' => 1500])))->toBe(['Entry 1499', 'Entry 1498', 'Entry 1497'])
+            ->and(($this->messages)($search(['limit' => 3, 'order' => 'oldest'])))->toBe(['Entry 0', 'Entry 1', 'Entry 2']);
+    } finally {
+        foreach (['a', 'b'] as $folder) {
+            @unlink("{$this->logsDir}/{$this->source}-{$folder}/{$this->source}.log");
+            @rmdir("{$this->logsDir}/{$this->source}-{$folder}");
+        }
+    }
+});
+
 it('masks sensitive values in log messages', function() {
     $_SERVER['TIMBER_MCP_TEST_API_KEY'] = 'sk-live-0123456789';
 

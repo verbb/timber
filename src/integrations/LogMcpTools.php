@@ -39,6 +39,7 @@ class LogMcpTools
     private const MAX_RESPONSE_CHARACTERS = 100_000;
     private const MAX_SOURCE_FILES = 10;
     private const MAX_CATEGORY_FACETS = 50;
+    private const MERGE_BATCH = 1000;
     private const MAX_PAIR_DEPTH = 20;
     private const MIN_SECRET_LENGTH = 6;
 
@@ -142,13 +143,14 @@ class LogMcpTools
 
         [$files, $notSearched] = $this->_searchFiles($file, $source, $fromTime, $newestFirst);
 
-        $entries = [];
+        // One file is already in order. Several can cover the same period, so their entries are merged by time.
+        $merging = count($files) > 1;
+        $pageEnd = $offset + $limit;
+        $matches = [];
         $searched = [];
         $levelCounts = [];
         $categoryCounts = [];
         $total = 0;
-        $characters = 0;
-        $sizeLimited = false;
 
         foreach ($files as $logFile) {
             try {
@@ -169,20 +171,16 @@ class LogMcpTools
                 $logs = array_reverse($logs);
             }
 
-            foreach ($logs as $log) {
+            $times = $merging ? $this->_sortTimes($logs, $logFile['modified']) : [];
+
+            foreach ($logs as $index => $log) {
                 if (($fromTime !== null || $toTime !== null) && !$this->_inRange($log['datetime'] ?? null, $fromTime, $toTime)) {
                     continue;
                 }
 
                 // Search the masked text, so a search can't be used to confirm a secret.
-                $message = null;
-
-                if ($query !== null) {
-                    $message = $this->_message($log);
-
-                    if (mb_stripos($message, $query) === false) {
-                        continue;
-                    }
+                if ($query !== null && mb_stripos($this->_message($log), $query) === false) {
+                    continue;
                 }
 
                 // Facets count before the level and category filters, so they show what else is available.
@@ -207,23 +205,36 @@ class LogMcpTools
 
                 $total++;
 
-                if ($total <= $offset || $sizeLimited || count($entries) >= $limit) {
-                    continue;
+                if ($merging || count($matches) < $pageEnd) {
+                    $matches[] = ['log' => $log, 'file' => $logFile['name'], 'time' => $times[$index] ?? null];
                 }
 
-                $entry = $this->_entry($log, $logFile['name'], $message, $messageLength);
-                $length = mb_strlen($entry['message']) + mb_strlen($entry['context'] ?? '');
-
-                // Always return at least one entry, then stop before the response gets too large for a client.
-                if ($entries !== [] && $characters + $length > self::MAX_RESPONSE_CHARACTERS) {
-                    $sizeLimited = true;
-
-                    continue;
+                // Later matches can only push entries off the page, so there's no need to hold them all. The batch
+                // grows with the page, because sorting a deep page for every batch would be slow.
+                if ($merging && count($matches) >= $pageEnd + max(self::MERGE_BATCH, $pageEnd)) {
+                    $matches = $this->_sortMatches($matches, $newestFirst, $pageEnd);
                 }
-
-                $characters += $length;
-                $entries[] = $entry;
             }
+
+            if ($merging) {
+                $matches = $this->_sortMatches($matches, $newestFirst, $pageEnd);
+            }
+        }
+
+        $entries = [];
+        $characters = 0;
+
+        foreach (array_slice($matches, $offset) as $match) {
+            $entry = $this->_entry($match['log'], $match['file'], $messageLength);
+            $length = mb_strlen($entry['message']) + mb_strlen($entry['context'] ?? '');
+
+            // Always return at least one entry, then stop before the response gets too large for a client.
+            if ($entries !== [] && $characters + $length > self::MAX_RESPONSE_CHARACTERS) {
+                break;
+            }
+
+            $characters += $length;
+            $entries[] = $entry;
         }
 
         $returned = $offset + count($entries);
@@ -347,9 +358,9 @@ class LogMcpTools
         return $entryCount >= self::MAX_PARSED_ENTRIES || Timber::$plugin->getService()->exceedsReadLimit($file['path']);
     }
 
-    private function _entry(array $log, string $file, ?string $message, int $messageLength): array
+    private function _entry(array $log, string $file, int $messageLength): array
     {
-        $message ??= $this->_message($log);
+        $message = $this->_message($log);
         $truncated = mb_strlen($message) > $messageLength;
 
         $entry = [
@@ -565,17 +576,49 @@ class LogMcpTools
 
     private function _inRange(mixed $datetime, ?float $from, ?float $to): bool
     {
+        $time = $this->_entryTime($datetime);
+
+        return $time !== null && ($from === null || $time >= $from) && ($to === null || $time <= $to);
+    }
+
+    private function _entryTime(mixed $datetime): ?float
+    {
         if (!is_string($datetime) || $datetime === '') {
-            return false;
+            return null;
         }
 
         try {
-            $time = (float)(new DateTimeImmutable($datetime))->format('U.u');
+            return (float)(new DateTimeImmutable($datetime))->format('U.u');
         } catch (Throwable) {
-            return false;
+            return null;
+        }
+    }
+
+    /**
+     * A time for each entry, for merging files. Entries without a readable date stay beside the entry they
+     * follow, and a file with no dates at all is placed by its modified time.
+     */
+    private function _sortTimes(array $logs, ?int $modified): array
+    {
+        $times = [];
+        $first = null;
+        $time = null;
+
+        foreach ($logs as $index => $log) {
+            $time = $this->_entryTime($log['datetime'] ?? null) ?? $time;
+            $first ??= $time;
+            $times[$index] = $time;
         }
 
-        return ($from === null || $time >= $from) && ($to === null || $time <= $to);
+        return array_map(static fn(?float $value): float => $value ?? $first ?? (float)$modified, $times);
+    }
+
+    /** Sorting is stable, so entries from the same moment keep their order within each file. */
+    private function _sortMatches(array $matches, bool $newestFirst, int $length): array
+    {
+        usort($matches, static fn(array $a, array $b): int => $newestFirst ? $b['time'] <=> $a['time'] : $a['time'] <=> $b['time']);
+
+        return array_slice($matches, 0, $length);
     }
 
     private function _filterValues(?array $values): ?array
