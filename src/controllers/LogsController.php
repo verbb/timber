@@ -5,7 +5,6 @@ use verbb\timber\Timber;
 use verbb\timber\helpers\LogFiles;
 
 use Craft;
-use craft\helpers\App;
 use craft\helpers\FileHelper;
 use craft\helpers\StringHelper;
 use craft\web\Controller;
@@ -61,7 +60,8 @@ class LogsController extends Controller
         /* @var \verbb\timber\models\Settings $settings */
         $settings = Timber::$plugin->getSettings();
         $maxPage = $settings->getMaxPageSize();
-        $limit = (int)($limit ?? $settings->getPageSize());
+        $defaultLimit = max(1, min((int)$settings->paginationLimit ?: 100, $maxPage));
+        $limit = (int)($limit ?? $defaultLimit);
         $limit = max(1, min($limit, $maxPage));
         $page = max(0, (int)$page);
 
@@ -222,9 +222,6 @@ class LogsController extends Controller
             throw new BadRequestHttpException(Craft::t('timber', 'The selected logs are too large to download together. Download individual files instead.'));
         }
 
-        // Compressing a large set can take longer than PHP allows, and a timeout would leave its copies behind.
-        App::maxPowerCaptain();
-
         $zipPath = Craft::$app->getPath()->getTempPath() . '/' . StringHelper::UUID() . '.zip';
         $zip = new ZipArchive();
         $zipOpened = false;
@@ -234,6 +231,7 @@ class LogsController extends Controller
             if ($zip->open($zipPath, ZipArchive::CREATE) !== true) {
                 throw new Exception('Cannot create zip at ' . $zipPath);
             }
+
             $zipOpened = true;
 
             $archiveNames = [];
@@ -244,13 +242,14 @@ class LogsController extends Controller
                 $source = $path === null ? false : LogFiles::openForReading($path);
 
                 if ($source === false) {
-                    throw new ServerErrorHttpException(Craft::t('timber', 'Unable to read “{file}”. Check its permissions and try again.', ['file' => basename($file['path'])]));
+                    throw new Exception('Cannot read log for archive: ' . basename($file['path']));
                 }
 
                 $stagedPath = tempnam(Craft::$app->getPath()->getTempPath(), 'timber-log-');
 
                 if ($stagedPath === false) {
                     fclose($source);
+
                     throw new Exception('Cannot stage log for archive: ' . basename($file['path']));
                 }
 
@@ -258,6 +257,7 @@ class LogsController extends Controller
 
                 if (($staged = @fopen($stagedPath, 'wb')) === false) {
                     fclose($source);
+
                     throw new Exception('Cannot stage log for archive: ' . basename($file['path']));
                 }
 
@@ -292,11 +292,13 @@ class LogsController extends Controller
             if (!$zip->close()) {
                 throw new Exception('Cannot finish zip at ' . $zipPath);
             }
+
             $zipOpened = false;
         } catch (Throwable $e) {
             if ($zipOpened) {
                 $zip->close();
             }
+
             FileHelper::unlink($zipPath);
 
             throw $e;

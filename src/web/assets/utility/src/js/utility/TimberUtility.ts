@@ -17,6 +17,7 @@ import { LogTable } from './LogTable.js';
 import type {
     TimberFilterOption,
     TimberFilterType,
+    TimberFilterValues,
     TimberLogEntry,
     TimberLogFile,
     TimberLogInfo,
@@ -55,6 +56,7 @@ export class TimberUtility {
     private proxyLogFiles: TimberLogFile[] = [];
     private logs: TimberLogEntry[] = [];
     private logInfo: TimberLogInfo = {};
+    private filterValues: TimberFilterValues = {};
     private pageInfo: TimberPageInfo = {};
     private supportsLevel = true;
     private supportsCategory = true;
@@ -287,7 +289,8 @@ export class TimberUtility {
             selected.splice(index, 1);
         }
 
-        this[type] = this.allVisibleFiltersSelected(type, selected) ? null : selected;
+        // A search can hide values that are unticked, so ticking all those on show isn't always everything.
+        this[type] = this.allValues(type).every((item) => selected.includes(item)) ? null : selected;
         this.syncFilterMenuSelections(type);
         this.debouncedFetch();
     }
@@ -568,9 +571,14 @@ export class TimberUtility {
         });
     }
 
+    /** Values in the whole file, not only those left by the current search. */
+    private allValues(type: TimberFilterType): string[] {
+        return [...new Set([...(this.filterValues[type] ?? []), ...Object.keys(this.logInfo[type] ?? {})])];
+    }
+
     /** Null means all values, including raw entries and values appearing in later updates. */
     private selectedFilters(type: TimberFilterType): string[] {
-        return [...(this[type] ?? Object.keys(this.logInfo[type] ?? {}))];
+        return [...(this[type] ?? this.allValues(type))];
     }
 
     private allVisibleFiltersSelected(type: TimberFilterType, selected = this.selectedFilters(type)): boolean {
@@ -927,6 +935,7 @@ export class TimberUtility {
         this.pendingLogFile = null;
         this.logs = [];
         this.logInfo = {};
+        this.filterValues = {};
         this.pageInfo = {};
         this.levels = null;
         this.categories = null;
@@ -1111,6 +1120,7 @@ export class TimberUtility {
 
             this.logs = response.data.logs as TimberLogEntry[];
             this.logInfo = (response.data.info || {}) as TimberLogInfo;
+            this.filterValues = (response.data.filterOptions || {}) as TimberFilterValues;
             this.pageInfo = (response.data.pagination || {}) as TimberPageInfo;
             this.supportsLevel = Boolean(response.data.supportsLevel);
             this.supportsCategory = Boolean(response.data.supportsCategory);

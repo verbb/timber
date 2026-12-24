@@ -284,3 +284,32 @@ it('opens the log picked from an emptied picker', () => {
     utility['fileCombobox'].dispatchEvent(new Event('pk-after-hide'));
     expect(selectLog.mock.calls).toEqual([['/logs/other.log']]);
 });
+
+describe.each(['levels', 'categories'] as const)('%s changed during a search', (type) => {
+    const prepare = (selected: string[] | null) => {
+        const { utility } = makeUtility({});
+        Object.assign(utility, {
+            [type]: selected, logInfo: { [type]: { ERROR: 1, INFO: 1 } }, filterValues: { [type]: ['ERROR', 'INFO', 'WARNING', 'DEBUG'] },
+            syncFilterMenuSelections: vi.fn(), debouncedFetch: vi.fn(),
+        });
+        return utility;
+    };
+
+    it('keeps values the search left out selected when one is unticked', () => {
+        const utility = prepare(null);
+        utility['toggleFilterOption'](type, 'INFO');
+        expect(utility[type]).toEqual(['ERROR', 'WARNING', 'DEBUG']);
+    });
+
+    it('keeps an unticked value out when every value on show is ticked', () => {
+        const utility = prepare(['ERROR', 'WARNING']);
+        utility['toggleFilterOption'](type, 'INFO');
+        expect(utility[type]).toEqual(['ERROR', 'WARNING', 'INFO']);
+    });
+
+    it('returns to unrestricted once every value in the file is ticked', () => {
+        const utility = prepare(['ERROR', 'WARNING', 'DEBUG']);
+        utility['toggleFilterOption'](type, 'INFO');
+        expect(utility[type]).toBeNull();
+    });
+});
