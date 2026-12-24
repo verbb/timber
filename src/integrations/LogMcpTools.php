@@ -530,11 +530,23 @@ class LogMcpTools
             throw new ToolCallException("Couldn’t read the {$name} time “{$value}”. Use a date such as 2026-11-30, a time such as 2026-11-30T14:00:00, or a relative time such as -24 hours.");
         }
 
-        if ($endOfDay && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim($value))) {
+        // Compare with the start of the day, which isn't midnight where clocks go forward then.
+        if ($endOfDay && $date == $date->setTime(0, 0) && !$this->_hasTime($value)) {
             $date = $date->setTime(23, 59, 59, 999999);
         }
 
         return (float)$date->format('U.u');
+    }
+
+    /** Whether a date that PHP can read was written with a time, such as `2026-11-30 00:00` or `today +2 hours`. */
+    private function _hasTime(string $value): bool
+    {
+        // PHP gives named days an hour of 0, the same as a written midnight.
+        $value = preg_replace('/\b(?:yesterday|today|tomorrow|(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?)\b/i', '', $value);
+        $parsed = date_parse($value);
+        $relative = $parsed['relative'] ?? [];
+
+        return $parsed['hour'] !== false || ($relative['hour'] ?? 0) || ($relative['minute'] ?? 0) || ($relative['second'] ?? 0);
     }
 
     private function _inRange(mixed $datetime, ?float $from, ?float $to): bool

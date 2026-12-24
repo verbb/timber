@@ -13,6 +13,7 @@
 - Fix the log file picker saying no log files are available when a search doesn’t match any.
 - Fix a log without levels or categories opening oldest first after sorting another log by **Level** or **Category**.
 - Fix `timber_logs_list` and `timber_logs_search` not finding log files created after an `mcp/serve` session first read the logs.
+- Fix `timber_logs_search` leaving out most of the last day when `to` is a date such as `yesterday` or `23 December 2026`.
 
 ## 2.2.0 - 2026-12-02
 

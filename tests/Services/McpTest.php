@@ -341,3 +341,42 @@ it('rejects unknown files and invalid arguments', function(array $args, string $
     'invalid date' => [['source' => 'web', 'from' => 'not a date'], 'Couldn’t read the from time'],
     'invalid order' => [['source' => 'web', 'order' => 'random'], 'Order must be'],
 ]);
+
+it('includes the whole day for a to date in any format, but keeps an explicit midnight', function(string $to, int $total) {
+    $day = new DateTimeImmutable('yesterday');
+    $file = $this->source . '-to.log';
+    ($this->write)($file, "{$day->format('Y-m-d')} 00:00:00 [web.INFO] [app] Start\n{$day->format('Y-m-d')} 23:59:59 [web.INFO] [app] End\n");
+    $to = preg_replace_callback('/\{(.+?)\}/', fn(array $match) => $day->format($match[1]), $to);
+
+    expect(($this->tools)()->searchLogs(file: $file, from: $day->format('Y-m-d'), to: $to)['total'])->toBe($total);
+})->with([
+    'ISO date' => ['{Y-m-d}', 2],
+    'named day' => ['yesterday', 2],
+    'weekday' => ['last {l}', 2],
+    'slashes' => ['{Y/m/d}', 2],
+    'compact date' => ['{Ymd}', 2],
+    'written date' => ['{j F Y}', 2],
+    'written date with its weekday' => ['{D, j M Y}', 2],
+    'date with an offset' => ['{Y-m-d}{P}', 2],
+    'midnight' => ['{Y-m-d} 00:00:00', 1],
+    'ISO midnight' => ['{Y-m-d}T00:00', 1],
+    'compact midnight' => ['{Ymd}000000', 1],
+    'midnight with dots' => ['{Y-m-d} 00.00', 1],
+    '12am' => ['{Y-m-d} 12am', 1],
+    'named midnight' => ['yesterday midnight', 1],
+    'hours from a named day' => ['today -24 hours', 1],
+]);
+
+it('includes the whole day for a to date that has no midnight', function() {
+    $timeZone = date_default_timezone_get();
+    $file = $this->source . '-dst.log';
+    ($this->write)($file, "2026-09-06 12:00:00 [web.INFO] [app] Noon\n");
+    // Clocks went from 00:00 to 01:00 here on this day.
+    date_default_timezone_set('America/Santiago');
+
+    try {
+        expect(($this->tools)()->searchLogs(file: $file, from: '2026-09-06', to: '2026-09-06')['total'])->toBe(1);
+    } finally {
+        date_default_timezone_set($timeZone);
+    }
+});
