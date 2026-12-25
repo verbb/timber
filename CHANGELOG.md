@@ -37,6 +37,7 @@
 - Fix text selected in a log row being cleared before it can be copied.
 - Fix MCP log searches holding earlier results in memory, which could end a session after a few searches of a log with large entries.
 - Fix real-time updates only working for one site at a time when several run on the same machine. Restart `timber/logs/run` and `timber/logs/watch` after updating.
+- Fix the Logs utility saying “User not authorized to view this log” to people who can view every log when the log file has been deleted.
 
 ## 2.2.0 - 2026-12-02
 

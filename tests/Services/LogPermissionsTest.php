@@ -5,6 +5,7 @@ use Tests\Support\CpRequestContext;
 use verbb\timber\Timber;
 use verbb\timber\controllers\LogsController;
 use verbb\timber\helpers\LogFiles;
+use yii\web\BadRequestHttpException;
 use yii\web\ForbiddenHttpException;
 
 it('enforces real persisted file and action permissions for direct requests', function() {
@@ -83,3 +84,51 @@ it('enforces real persisted file and action permissions for direct requests', fu
         $catalog->setValue(null, null);
     }
 });
+
+it('tells people who can view every log that one is gone, without showing which logs are excluded', function(Closure $permissions, bool $admin) {
+    $previousRequest = Craft::$app->getRequest();
+    $edition = Craft::$app->getEdition();
+    Craft::$app->setEdition(Craft::Pro);
+    $settings = Timber::$plugin->getSettings();
+    $excluded = $settings->excludedLogFiles;
+    $settings->excludedLogFiles = ['excluded-fixture'];
+    $excludedFile = Craft::getAlias('@storage/logs') . '/excluded-fixture.log';
+    $missingFile = Craft::getAlias('@storage/logs') . '/missing-fixture.log';
+    file_put_contents($excludedFile, "2026-12-25 08:00:00 [web.INFO] [app] Excluded fixture\n");
+    $catalog = new ReflectionProperty(LogFiles::class, 'allFiles');
+    $catalog->setValue(null, null);
+    CpRequestContext::activate();
+    (new ReflectionMethod(Timber::class, '_registerUtilities'))->invoke(Timber::$plugin);
+    (new ReflectionMethod(Timber::class, '_registerPermissions'))->invoke(Timber::$plugin);
+    $user = new User(['username' => 'missing-fixture', 'email' => 'missing-fixture@example.test', 'admin' => $admin]);
+    expect(Craft::$app->getElements()->saveElement($user))->toBeTrue();
+
+    try {
+        Craft::$app->getUserPermissions()->saveUserPermissions($user->id, ['accessCp', 'utility:timber-logs', 'timber-download', 'timber-delete', ...$permissions()]);
+        Craft::$app->getUser()->setIdentity(User::find()->id($user->id)->status(null)->one());
+
+        foreach (['index', 'download', 'delete'] as $action) {
+            foreach ([$missingFile, $excludedFile] as $file) {
+                CpRequestContext::activate('actions/timber/logs/' . $action, 'POST', true);
+                Craft::$app->getRequest()->setBodyParams(['file' => $file]);
+                $controller = new LogsController('logs', Timber::$plugin);
+                $controller->enableCsrfValidation = false;
+
+                expect(fn() => $controller->runAction($action))
+                    ->toThrow(BadRequestHttpException::class, 'This log file is no longer available. It may have been deleted or rotated.');
+            }
+        }
+
+        expect($excludedFile)->toBeFile();
+    } finally {
+        Craft::$app->set('request', $previousRequest);
+        Craft::$app->getElements()->deleteElement($user, true);
+        Craft::$app->setEdition($edition);
+        $settings->excludedLogFiles = $excluded;
+        unlink($excludedFile);
+        $catalog->setValue(null, null);
+    }
+})->with([
+    'an admin' => [fn() => [], true],
+    'a user who can view all log files' => [fn() => ['timber-viewLogs'], false],
+]);

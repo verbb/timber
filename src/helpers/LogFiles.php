@@ -11,6 +11,7 @@ use craft\enums\CmsEdition;
 use craft\helpers\FileHelper;
 
 use yii\base\Event;
+use yii\web\BadRequestHttpException;
 use yii\web\ForbiddenHttpException;
 
 class LogFiles
@@ -194,6 +195,14 @@ class LogFiles
             return;
         }
 
+        $user = $user ?? Craft::$app->getUser()->getIdentity();
+
+        // There's nothing to hide from someone who can view every log, so don't send them to check their permissions.
+        // A log the settings exclude gets the same message as one that's gone, so it doesn't show which it is.
+        if ($user && self::_canViewAll($user)) {
+            throw new BadRequestHttpException(Craft::t('timber', 'This log file is no longer available. It may have been deleted or rotated.'));
+        }
+
         throw new ForbiddenHttpException(Craft::t('timber', 'User not authorized to view this log.'));
     }
 
@@ -362,20 +371,24 @@ class LogFiles
         // stems that appear later). File-specific grants only apply when the
         // parent is not granted. Users with neither parent nor a matching nested grant
         // are denied — do not fail open to every config-visible file.
-        if ($user->admin || Craft::$app->edition === CmsEdition::Solo) {
+        if (self::_canViewAll($user, $permissionLookup)) {
             return true;
         }
 
         if ($permissionLookup !== null) {
-            return isset($permissionLookup['timber-viewlogs'])
-                || isset($permissionLookup[strtolower(self::viewPermission($stem))]);
-        }
-
-        if ($user->can('timber-viewLogs')) {
-            return true;
+            return isset($permissionLookup[strtolower(self::viewPermission($stem))]);
         }
 
         return $user->can(self::viewPermission($stem));
+    }
+
+    private static function _canViewAll(User $user, ?array $permissionLookup = null): bool
+    {
+        if ($user->admin || Craft::$app->edition === CmsEdition::Solo) {
+            return true;
+        }
+
+        return $permissionLookup !== null ? isset($permissionLookup['timber-viewlogs']) : $user->can('timber-viewLogs');
     }
 
     private static function _catalogFile(string $path): ?array

@@ -42,6 +42,7 @@ return [
   'Timber' => 'Timber',
   'Try a different search or filter, or clear them to see every entry.' => 'Try a different search or filter, or clear them to see every entry.',
   'Time' => 'Time',
+  'This log file is no longer available. It may have been deleted or rotated.' => 'This log file is no longer available. It may have been deleted or rotated.',
   'User not authorized to delete log.' => 'User not authorized to delete log.',
   'User not authorized to download log.' => 'User not authorized to download log.',
   'User not authorized to view this log.' => 'User not authorized to view this log.',
