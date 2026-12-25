@@ -24,7 +24,7 @@
 - Fix gzip archives made by appending or joining several only showing the entries from the first one.
 - Fix a link such as `current.log` changing which permissions and included or excluded log files setting apply to the log it points to.
 - Fix logs that logrotate rotates hourly, such as `web.log-2026122415`, not being listed.
-- Fix `timber/logs/watch` leaving its `tail` processes running after it’s stopped on macOS.
+- Fix `timber/logs/watch` leaving its `tail` processes running after it’s stopped on macOS, or after it stops because `timber/logs/run` isn’t running.
 - Fix MCP text searches being several times slower when an environment variable holds a long secret, such as a private key.
 - Fix the log viewer showing one entry per page when the pagination limit was set to 0 before upgrading.
 - Fix the settings page not saying why it can’t save when the WebSocket port is invalid and real-time updates are off.

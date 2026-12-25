@@ -67,6 +67,7 @@ class LogsController extends Controller
         $processes = [];
         $initialScan = true;
         $stopSignal = null;
+        $stopping = false;
 
         // Without a handler, a signal ends PHP before the `finally` below. That leaves the `tail` processes running on
         // systems where `tail -F` doesn't stop when its output closes, such as macOS. SIGHUP keeps its default, because
@@ -101,7 +102,13 @@ class LogsController extends Controller
                     // Follow the filename through replacement, not the old file descriptor.
                     $process = new Process(['tail', '-n0', '-F', $file]);
                     $process->setTimeout(null);
-                    $process->start(function(string $type, string $data) use ($file): void {
+                    $process->start(function(string $type, string $data) use ($file, &$stopping): void {
+                        // Stopping a process passes on any output it still has. Sending that could fail again, such as when
+                        // the socket server is down, and leave the other processes running.
+                        if ($stopping) {
+                            return;
+                        }
+
                         if ($type === Process::ERR) {
                             $this->stderr(trim($data) . PHP_EOL, Console::FG_GREY);
                         }
@@ -143,6 +150,8 @@ class LogsController extends Controller
 
             return ExitCode::UNSPECIFIED_ERROR;
         } finally {
+            $stopping = true;
+
             foreach ($processes as $process) {
                 $process->stop();
             }
