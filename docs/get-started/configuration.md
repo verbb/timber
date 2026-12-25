@@ -53,7 +53,7 @@ Whether the Logs utility should open a WebSocket for live updates. Also requires
 
 **Type:** `int` · **Default:** `8085`
 
-Port for the WebSocket listener. The Control Panel browser always connects to `http://localhost` on this port, which limits the built-in client to a listener reachable on the user's own machine.
+Port for the WebSocket listener. The Control Panel browser always connects to `ws://127.0.0.1` on this port, which limits the built-in client to a listener reachable on the user's own machine.
 :::
 
 ::: reference

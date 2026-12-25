@@ -9,7 +9,7 @@ These commands power [real-time log updates](docs:feature-tour/real-time-logs) i
 ::: reference
 ### `timber/logs/watch`
 
-Watches the active `.log` files in Timber’s log catalogue and publishes an update notice whenever one changes. It follows files that are replaced or truncated, checks every second for new daily logs, and runs until you stop it. Archives, numbered rotations and `.txt` files aren’t watched.
+Watches the active `.log` files in Timber’s log catalogue and publishes an update notice whenever one changes. It follows files that are replaced or truncated, and checks every second for new daily logs. Start `timber/logs/run` first, because this command runs until you stop it or until a log changes while the Socket.IO server isn’t running. Archives, numbered rotations and `.txt` files aren’t watched.
 
 ```shell
 php craft timber/logs/watch

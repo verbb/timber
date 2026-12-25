@@ -7,6 +7,8 @@ Timber provides events for extending its functionality. Modules and plugins can 
 ### The `modifyLogFiles` Event
 The event that is triggered when Timber builds its catalogue of log files. The default list is every discoverable log under `@storage/logs` (`.log`, `.txt`, rotations, and `.gz` archives). Use this to add files from other directories, remove files, or override a file’s `stem` (the name used for permissions and include/exclude lists).
 
+The name of a file you add must end in `.log` or `.txt`, optionally followed by a rotation suffix, `.gz` or both, such as `access.log.1.gz`. Timber leaves out files with other names, such as `/var/log/syslog`, whatever their `stem`.
+
 Include/exclude settings and user permissions still apply after the event.
 Event-added external files can be viewed and downloaded, but Timber only offers deletion for top-level files in `@storage/logs`.
 
