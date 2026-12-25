@@ -16,7 +16,9 @@ When an update to the currently viewed log file is detected, a notification show
 
 ### Socket Host
 
-The Control Panel connects to `ws://127.0.0.1:{socketPort}` (default port `8085`). Here, `127.0.0.1` means the computer running the browser, not the Craft web server. This works directly when the browser and socket process run on the same development machine.
+The Control Panel connects to `ws://127.0.0.1:{socketPort}` (default port `8085`). Here, `127.0.0.1` means the computer running the browser, not the Craft web server. This works directly when the browser and socket process run on the same development machine, outside a container.
+
+Real-time updates don't work when Craft runs in DDEV, Docker or another container. The socket server only listens on the container's own `127.0.0.1`, which your browser can't reach even if you publish the port. Leave real-time updates disabled there and refresh the log normally.
 
 For a remote Control Panel, a server-side reverse proxy alone cannot make `127.0.0.1` on the editor's computer reach the server. You would need a deliberately secured tunnel or local listener for each browser. An HTTPS page may also block the insecure socket as mixed content. If those constraints do not fit your environment, leave real-time updates disabled and refresh the log normally.
 

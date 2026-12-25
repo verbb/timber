@@ -18,4 +18,6 @@ Confirm `enableRealTimeUpdates` is enabled and both long-running commands are ac
 
 The Control Panel client connects to `ws://127.0.0.1:{socketPort}`. In a remote production Control Panel, `127.0.0.1` refers to the editor's computer, not the web server. A reverse proxy on the server does not change that browser destination. Use real-time updates only when a secure tunnel or local listener makes that address reachable; otherwise leave the feature disabled and refresh the Logs utility normally.
 
+The browser can't reach the socket server when Craft runs in a container either, including on DDEV. See [Socket Host](docs:feature-tour/real-time-logs#socket-host).
+
 An HTTPS Control Panel may also block the insecure socket as mixed content. The built-in client does not provide a configurable secure WebSocket hostname, so do not expose the listener publicly as a workaround.
