@@ -8,6 +8,8 @@ use Craft;
 use craft\helpers\App;
 use craft\helpers\FileHelper;
 use craft\helpers\StringHelper;
+use craft\log\Dispatcher;
+use craft\log\MonologTarget;
 use craft\web\Controller;
 
 use yii\base\Exception;
@@ -19,6 +21,8 @@ use yii\web\ServerErrorHttpException;
 use RuntimeException;
 use Throwable;
 use ZipArchive;
+
+use Psr\Log\LogLevel;
 
 class LogsController extends Controller
 {
@@ -61,6 +65,11 @@ class LogsController extends Controller
 
         /* @var \verbb\timber\models\Settings $settings */
         $settings = Timber::$plugin->getSettings();
+
+        if ($settings->enableRealTimeUpdates) {
+            $this->_skipInfoLogging();
+        }
+
         $maxPage = $settings->getMaxPageSize();
         $limit = (int)($limit ?? $settings->getPageSize());
         $limit = max(1, min($limit, $maxPage));
@@ -405,6 +414,24 @@ class LogsController extends Controller
 
     // Private Methods
     // =========================================================================
+
+    /**
+     * In dev mode, Craft adds Info entries to the web log for every request. With that log open, loading it would
+     * change it, and the notice for real-time updates would come straight back. Warnings and errors are still logged.
+     */
+    private function _skipInfoLogging(): void
+    {
+        $target = Craft::$app->getLog()->targets[Dispatcher::TARGET_WEB] ?? null;
+
+        if (!$target instanceof MonologTarget) {
+            return;
+        }
+
+        $target->setLevels(array_keys(array_filter(
+            $target->getLevels(),
+            static fn(string $level): bool => !in_array($level, [LogLevel::NOTICE, LogLevel::INFO, LogLevel::DEBUG], true),
+        )));
+    }
 
     /**
      * A “Download all logs” request that's cut off, such as by a server timeout or a cancelled download, can't remove
