@@ -29,6 +29,8 @@ Timber scans Craft’s `@storage/logs` directory for:
 
 Permissions and include/exclude config use a **stem** — the base name without date or rotation suffixes. So `web-2026-08-19.log`, `web.log.1`, and `web.log.1.gz` all share the `web` stem.
 
+Timber only recognises a rotation suffix when it comes after the extension, or when it's a date written like `2026-08-19`. Files such as `web-20261224.log` and `web.1.log`, which logrotate creates when its `extension` option is set, are listed under their own stems (`web-20261224` and `web.1`). A permission or setting for `web` doesn't cover them, so leave that option out if you want them grouped with the rest.
+
 Real-time watching is limited to active `.log` files; see [Real-Time Logs](docs:feature-tour/real-time-logs).
 
 ## Permissions
