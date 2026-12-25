@@ -14,6 +14,8 @@ Timber doesn't have its own control panel section. It works inside Craft's Utili
 
 Timber adds one **View “{file}” logs** permission for each [stem](docs:feature-tour/logs) it finds in `storage/logs`, such as `web`, `queue` and `phperrors`, plus any plugin logs. Dated and rotated files belong to their stem, so **View “web” logs** covers `web-2026-08-19.log` and `web.log.1.gz` too. The list is built from the files on disk each time the permissions are shown, so a log that hasn't been written yet doesn't have a permission until its first file appears.
 
+If you limit groups to certain files, use Craft 5.12.6 or later. On earlier versions, saving a user group also removes its permissions for any log that isn't on disk at the time, such as a `queue` log that has been deleted, and they don't come back when the log does.
+
 Everyone using Timber needs the **Logs** utility permission and at least one view permission. Someone with the utility but no view permission sees no logs at all. **View all log files** includes logs that appear later, so to limit a group to certain files, leave it off and tick the per-file permissions instead. **Download logs** and **Delete logs** only apply to files the person can already read.
 
 Admins can read, download and delete every log that the `includedLogFiles` and `excludedLogFiles` settings allow. Those settings apply to everyone, admins included, and permissions then narrow the list further for everyone else. Timber's settings are only available to admins.
