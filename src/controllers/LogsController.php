@@ -27,6 +27,7 @@ class LogsController extends Controller
 
     private const MAX_DOWNLOAD_FILES = 250;
     private const MAX_DOWNLOAD_BYTES = 1_073_741_824;
+    private const ABANDONED_DOWNLOAD_AGE = 86_400;
 
 
     // Public Methods
@@ -225,7 +226,10 @@ class LogsController extends Controller
         // Compressing a large set can take longer than PHP allows, and a timeout would leave its copies behind.
         App::maxPowerCaptain();
 
-        $zipPath = Craft::$app->getPath()->getTempPath() . '/' . StringHelper::UUID() . '.zip';
+        $tempPath = Craft::$app->getPath()->getTempPath();
+        $this->_removeAbandonedDownloads($tempPath);
+
+        $zipPath = $tempPath . '/timber-logs-' . StringHelper::UUID() . '.zip';
         $zip = new ZipArchive();
         $zipOpened = false;
         $stagedPaths = [];
@@ -248,7 +252,7 @@ class LogsController extends Controller
                     throw new ServerErrorHttpException(Craft::t('timber', 'Unable to read “{file}”. Check its permissions and try again.', ['file' => basename($file['path'])]));
                 }
 
-                $stagedPath = tempnam(Craft::$app->getPath()->getTempPath(), 'timber-log-');
+                $stagedPath = tempnam($tempPath, 'timber-log-');
 
                 if ($stagedPath === false) {
                     fclose($source);
@@ -396,5 +400,25 @@ class LogsController extends Controller
         }
 
         return $this->asJson(['success' => true, 'deleted' => $deleted]);
+    }
+
+
+    // Private Methods
+    // =========================================================================
+
+    /**
+     * A “Download all logs” request that's cut off, such as by a server timeout or a cancelled download, can't remove
+     * its own files. Leave recent ones, as another download could still be using them.
+     */
+    private function _removeAbandonedDownloads(string $tempPath): void
+    {
+        foreach (@scandir($tempPath) ?: [] as $name) {
+            $path = $tempPath . '/' . $name;
+
+            if (preg_match('/^timber-logs?-/', $name) && is_file($path) && !is_link($path)
+                && (@filemtime($path) ?: time()) < time() - self::ABANDONED_DOWNLOAD_AGE) {
+                FileHelper::unlink($path);
+            }
+        }
     }
 }

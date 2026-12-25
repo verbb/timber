@@ -50,6 +50,68 @@ it('downloads every visible file when different directories share a filename', f
     }
 });
 
+it('removes files left by abandoned downloads, but not recent or unrelated ones', function() {
+    $temp = Craft::$app->getPath()->getTempPath();
+    $log = Craft::getAlias('@storage/logs') . '/abandoned-fixture.log';
+    file_put_contents($log, "2026-12-25 08:00:00 [web.INFO] [app] Entry\n");
+    (new ReflectionProperty(LogFiles::class, 'allFiles'))->setValue(null, null);
+    $abandoned = ['timber-log-aB3dE6', 'timber-logs-11111111-1111-4111-8111-111111111111.zip', 'timber-logs-11111111-1111-4111-8111-111111111111.zip.x7Yz12'];
+    $kept = ['timber-log-recent', 'timber-logs-recent.zip', '22222222-2222-4222-8222-222222222222.zip', 'timber-logarithm', 'other.log'];
+    $outside = sys_get_temp_dir() . '/timber-outside-' . bin2hex(random_bytes(4));
+    file_put_contents($outside, 'outside');
+    touch($outside, time() - 90_000);
+    symlink($outside, $temp . '/timber-log-link');
+    mkdir($temp . '/timber-log-folder');
+
+    foreach ([...$abandoned, ...$kept] as $name) {
+        file_put_contents($temp . '/' . $name, 'fixture');
+        touch($temp . '/' . $name, str_contains($name, 'recent') ? time() - 82_800 : time() - 90_000);
+    }
+
+    $bufferLevel = ob_get_level();
+
+    try {
+        AdminUser::login();
+        CpRequestContext::activate('actions/timber/logs/download-all', 'POST', true);
+        $controller = new LogsController('logs', Timber::$plugin);
+        $controller->enableCsrfValidation = false;
+        ob_start();
+        $stream = $controller->runAction('download-all')->stream;
+        $path = stream_get_meta_data(is_array($stream) ? $stream[0] : $stream)['uri'];
+
+        expect(basename($path))->toStartWith('timber-logs-')->toEndWith('.zip')
+            ->and($path)->toBeFile()
+            ->and($outside)->toBeFile()
+            ->and(is_link($temp . '/timber-log-link'))->toBeTrue()
+            ->and($temp . '/timber-log-folder')->toBeDirectory();
+
+        foreach ($abandoned as $name) {
+            expect(file_exists($temp . '/' . $name))->toBeFalse($name);
+        }
+
+        foreach ($kept as $name) {
+            expect(file_exists($temp . '/' . $name))->toBeTrue($name);
+        }
+    } finally {
+        while (ob_get_level() > $bufferLevel) {
+            ob_end_clean();
+        }
+
+        foreach ([...$abandoned, ...$kept, 'timber-log-link'] as $name) {
+            @unlink($temp . '/' . $name);
+        }
+
+        rmdir($temp . '/timber-log-folder');
+        unlink($outside);
+        unlink($log);
+        (new ReflectionProperty(LogFiles::class, 'allFiles'))->setValue(null, null);
+
+        if (isset($path)) {
+            @unlink($path);
+        }
+    }
+});
+
 it('reads every member of a gzip archive, as zcat does', function(Closure $build, int $expected) {
     $path = Craft::getAlias('@storage/logs') . '/members-' . bin2hex(random_bytes(4)) . '.log.1.gz';
     $line = static fn(int $i): string => sprintf("2026-12-21 10:%02d:%02d [web.INFO] [app] Entry %d %s\n", intdiv($i, 60), $i % 60, $i, str_repeat(chr(65 + $i % 26), $i * 97 % 20_000));
