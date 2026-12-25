@@ -3,12 +3,16 @@ namespace verbb\timber\integrations;
 
 use verbb\timber\Timber;
 use verbb\timber\helpers\LogFiles;
+use verbb\timber\models\Settings;
 use verbb\timber\utilities\LogUtility;
 
 use Craft;
+use craft\helpers\ArrayHelper;
+use craft\helpers\ProjectConfig as ProjectConfigHelper;
 use craft\mcp\McpActor;
 use craft\mcp\SensitiveValues;
 use craft\mcp\attributes\RequiresAdmin;
+use craft\services\ProjectConfig;
 
 use yii\helpers\Inflector;
 
@@ -49,6 +53,8 @@ class LogMcpTools
 
     // Properties
     // =========================================================================
+
+    private static ?array $_savedSettings = null;
 
     private ?array $_knownSecrets = null;
 
@@ -277,6 +283,44 @@ class LogMcpTools
     }
 
     /**
+     * Apply settings saved since this process, or its last call, read them. Craft reloads the project config between
+     * calls, but not a plugin's settings. Only settings that were saved differently change, so any a module has set in
+     * code are left alone.
+     */
+    private function _refreshSettings(): void
+    {
+        $handle = Timber::$plugin->id;
+        $saved = ProjectConfigHelper::unpackAssociativeArrays(
+            Craft::$app->getProjectConfig()->get(ProjectConfig::PATH_PLUGINS . '.' . $handle . '.settings') ?? []
+        );
+        $previous = self::$_savedSettings ?? Craft::$app->getPlugins()->getStoredPluginInfo($handle)['settings'] ?? [];
+        self::$_savedSettings = $saved;
+
+        if ($saved === $previous) {
+            return;
+        }
+
+        $defaults = (new Settings())->getAttributes();
+        $before = array_merge($defaults, $this->_withConfigOverrides($previous));
+        $after = array_merge($defaults, $this->_withConfigOverrides($saved));
+
+        Timber::$plugin->setSettings(array_filter(
+            array_intersect_key($after, $defaults),
+            static fn(mixed $value, string $name): bool => $value !== $before[$name],
+            ARRAY_FILTER_USE_BOTH,
+        ));
+    }
+
+    /** Settings from `config/timber.php` and `pluginConfigs` win over saved ones, as when Craft loads the plugin. */
+    private function _withConfigOverrides(array $settings): array
+    {
+        $handle = Timber::$plugin->id;
+        $settings = array_merge($settings, Craft::$app->getConfig()->getConfigFromFile($handle));
+
+        return ArrayHelper::merge($settings, Craft::$app->getPlugins()->pluginConfigs[$handle]['settings'] ?? []);
+    }
+
+    /**
      * Files the acting user can see after Timber's include and exclude settings, newest first. Clients refer to
      * files by their path within the logs folder (or base name for files added elsewhere), never an absolute path.
      */
@@ -285,7 +329,8 @@ class LogMcpTools
         $alias = Craft::getAlias('@storage/logs', false);
         $logsDir = is_string($alias) ? realpath($alias) : false;
         $logsDir = $logsDir !== false ? rtrim(str_replace('\\', '/', $logsDir), '/') . '/' : null;
-        // An `mcp/serve` process outlives the catalogue it first read, so look for new and removed logs each time.
+        // An `mcp/serve` process outlives the settings and catalogue it first read, so check for changes each time.
+        $this->_refreshSettings();
         $stems = array_column(LogFiles::findAll(true), 'stem', 'path');
         $files = [];
 

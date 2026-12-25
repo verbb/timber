@@ -10,7 +10,7 @@ Follow [Craft’s MCP setup instructions](https://craftcms.com/docs/5.x/system/m
 
 Timber’s tools are read-only and only available to admins. An HTTP connection must be authorised with admin access, and a connection authorised for read-only or read and write access won’t see them. With `mcp/serve`, pass an admin account to the `--user` option. Clients can’t download, delete or clear logs, or change Timber’s settings.
 
-The [`includedLogFiles`](docs:get-started/configuration#includedlogfiles) and [`excludedLogFiles`](docs:get-started/configuration#excludedlogfiles) settings apply to clients as they do in the Logs utility, so an excluded log is hidden from them too. If the Logs utility is turned off with Craft’s `disabledUtilities` setting, Timber’s tools refuse to read logs.
+The [`includedLogFiles`](docs:get-started/configuration#includedlogfiles) and [`excludedLogFiles`](docs:get-started/configuration#excludedlogfiles) settings apply to clients as they do in the Logs utility, so an excluded log is hidden from them too. Changes saved in **Settings → Timber** reach a client that’s already connected on its next request. For a local `mcp/serve` session, restart it after editing `config/timber.php`, or after any change if you’re on Craft 5.12.0 or 5.12.1. If the Logs utility is turned off with Craft’s `disabledUtilities` setting, Timber’s tools refuse to read logs.
 
 ## Masked Values
 

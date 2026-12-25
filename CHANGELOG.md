@@ -39,6 +39,7 @@
 - Fix real-time updates only working for one site at a time when several run on the same machine. Restart `timber/logs/run` and `timber/logs/watch` after updating.
 - Fix the Logs utility saying “User not authorized to view this log” to people who can view every log when the log file has been deleted.
 - Fix interrupted **Download all logs** requests leaving their temporary files in place for good. The next download removes any that are more than a day old.
+- Fix an open `mcp/serve` session ignoring changes to the included and excluded log files settings (Craft 5.12.2+).
 
 ## 2.2.0 - 2026-12-02
 

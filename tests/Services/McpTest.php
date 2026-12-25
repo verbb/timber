@@ -34,6 +34,11 @@ beforeEach(function() {
         return $path;
     };
 
+    $this->saveSettings = function(array $settings): void {
+        expect(Craft::$app->getPlugins()->savePluginSettings(Timber::$plugin, $settings))->toBeTrue();
+        Craft::$app->getProjectConfig()->saveModifiedConfigData();
+    };
+
     $this->tools = fn(): LogMcpTools => Craft::$app->get('mcp')->getCapabilityContainer()->get(LogMcpTools::class);
     $this->messages = fn(array $result): array => array_column($result['entries'], 'message');
 
@@ -114,6 +119,50 @@ it('follows Timber’s excluded log files setting', function() {
 
     ($this->tools)()->searchLogs(source: $this->source);
 })->throws(ToolCallException::class, 'No log source');
+
+it('applies settings saved since the last call, unless config overrides them', function(string $override) {
+    ($this->write)("{$this->source}.log", "2026-11-30 10:00:00 [web.INFO] [app] Entry\n");
+    $listed = fn(): bool => in_array($this->source, array_column(($this->tools)()->listLogs()['sources'], 'source'), true);
+    $projectConfig = Craft::$app->getProjectConfig();
+    $plugins = Craft::$app->getPlugins();
+    $path = 'plugins.timber.settings.excludedLogFiles';
+    $stored = $projectConfig->get($path);
+    $pluginConfigs = $plugins->pluginConfigs ?? [];
+    $configFile = Craft::$app->getPath()->getConfigPath() . '/timber.php';
+    expect($configFile)->not->toBeFile();
+
+    try {
+        expect($listed())->toBeTrue();
+        // A module can change settings in code, and saving a different one shouldn't undo that.
+        Timber::$plugin->getSettings()->maxLogReadBytes = 2_000_000;
+
+        if ($override === 'config/timber.php') {
+            file_put_contents($configFile, "<?php\nreturn ['excludedLogFiles' => []];\n");
+        } elseif ($override === 'pluginConfigs') {
+            // These add to a saved list instead of replacing it, as they do when Craft loads the plugin.
+            $plugins->pluginConfigs = ['timber' => ['settings' => ['excludedLogFiles' => ['another-log']]]];
+        }
+
+        // Only the project config changes, as when another process saves the settings.
+        $projectConfig->set($path, [['stem' => $this->source]]);
+
+        expect($listed())->toBe($override === 'config/timber.php')
+            ->and(Timber::$plugin->getSettings()->maxLogReadBytes)->toBe(2_000_000);
+
+        if ($override === 'pluginConfigs') {
+            expect(Timber::$plugin->getSettings()->excludedStems())->toBe([$this->source, 'another-log']);
+        }
+
+        // A setting that's no longer saved goes back to its default.
+        $projectConfig->remove($path);
+        expect($listed())->toBeTrue();
+    } finally {
+        @unlink($configFile);
+        $plugins->pluginConfigs = $pluginConfigs;
+        $stored === null ? $projectConfig->remove($path) : $projectConfig->set($path, $stored);
+        ($this->tools)()->listLogs();
+    }
+})->with(['nothing', 'config/timber.php', 'pluginConfigs']);
 
 it('filters entries by level, category, text and date range', function() {
     ($this->write)("{$this->source}.log", implode("\n", [
@@ -404,6 +453,12 @@ it('lists and searches logs over the mcp/serve stdio server', function() {
             'name' => 'timber_logs_search',
             'arguments' => ['file' => "{$this->source}.log", 'levels' => ['error']],
         ]);
+
+        // Exclude the log from another process, as the settings screen would, while the session stays open.
+        ($this->saveSettings)(['excludedLogFiles' => [$this->source]]);
+        $excluded = $send('tools/call', ['name' => 'timber_logs_list', 'arguments' => (object)[]]);
+        ($this->saveSettings)(['excludedLogFiles' => []]);
+        $restored = $send('tools/call', ['name' => 'timber_logs_list', 'arguments' => (object)[]]);
     } finally {
         fclose($pipes[0]);
         $errors = stream_get_contents($pipes[2]);
@@ -420,7 +475,9 @@ it('lists and searches logs over the mcp/serve stdio server', function() {
     expect($toolNames)->toContain('timber_logs_list', 'timber_logs_search')
         ->and($called['result']['isError'] ?? false)->toBeFalse()
         ->and($result['entries'][0]['message'])->toBe('Payment failed for password=' . str_repeat('•', strlen('stdio-secret-value')))
-        ->and(json_encode($called))->not->toContain('stdio-secret-value');
+        ->and(json_encode($called))->not->toContain('stdio-secret-value')
+        ->and(json_encode($excluded))->toContain('sources')->not->toContain($this->source)
+        ->and(json_encode($restored))->toContain($this->source);
 });
 
 it('rejects unknown files and invalid arguments', function(array $args, string $message) {
