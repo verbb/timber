@@ -36,6 +36,7 @@
 - Fix log messages showing only their end, and stack traces being scrambled, when the control panel language reads right to left.
 - Fix text selected in a log row being cleared before it can be copied.
 - Fix MCP log searches holding earlier results in memory, which could end a session after a few searches of a log with large entries.
+- Fix real-time updates only working for one site at a time when several run on the same machine. Restart `timber/logs/run` and `timber/logs/watch` after updating.
 
 ## 2.2.0 - 2026-12-02
 

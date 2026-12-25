@@ -1,6 +1,9 @@
 <?php
 namespace verbb\timber\realtime;
 
+use verbb\timber\Timber;
+use verbb\timber\models\Settings;
+
 use Craft;
 use craft\helpers\Json;
 
@@ -14,12 +17,24 @@ use Workerman\Worker;
 
 class RealtimeEventBus
 {
-    private const CONNECT_ADDRESS = 'tcp://127.0.0.1:2206';
-    private const LISTEN_ADDRESS = 'text://127.0.0.1:2206';
+    private const PORT_OFFSET = 10_000;
     private const EVENT = 'logUpdate';
     private const LIFETIME = 30;
     private const MAX_MESSAGE_SIZE = 2_048;
     private const PURPOSE = 'timber-realtime-event';
+
+    /**
+     * The port `timber/logs/watch` sends updates to `timber/logs/run` on. It follows `socketPort`, so each site on a
+     * machine gets its own.
+     */
+    public static function port(): int
+    {
+        /* @var Settings $settings */
+        $settings = Timber::$plugin->getSettings();
+        $socketPort = $settings->socketPort;
+
+        return $socketPort + self::PORT_OFFSET <= 65535 ? $socketPort + self::PORT_OFFSET : $socketPort - self::PORT_OFFSET;
+    }
 
     public static function create(string $id): string
     {
@@ -72,7 +87,7 @@ class RealtimeEventBus
 
     public static function createWorker(callable $onUpdate): Worker
     {
-        $worker = new Worker(self::LISTEN_ADDRESS);
+        $worker = new Worker('text://127.0.0.1:' . self::port());
         $worker->name = 'TimberRealtimeEvents';
 
         $worker->onConnect = static function(TcpConnection $connection): void {
@@ -96,7 +111,7 @@ class RealtimeEventBus
     {
         $errorCode = 0;
         $errorMessage = '';
-        $socket = @stream_socket_client(self::CONNECT_ADDRESS, $errorCode, $errorMessage, 1);
+        $socket = @stream_socket_client('tcp://127.0.0.1:' . self::port(), $errorCode, $errorMessage, 1);
 
         if ($socket === false) {
             throw new RuntimeException(sprintf('Unable to connect to the realtime event server: %s (%d).', $errorMessage, $errorCode));

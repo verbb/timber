@@ -235,6 +235,35 @@ it('uses stable opaque identifiers for realtime file invalidations', function() 
     expect($payload)->toBe(['id' => $identifier]);
 });
 
+it('gives each socket port its own port for realtime events', function(int $socketPort, int $expected) {
+    $settings = Timber::$plugin->getSettings();
+    $previous = $settings->socketPort;
+    $settings->socketPort = $socketPort;
+
+    try {
+        expect(RealtimeEventBus::port())->toBe($expected);
+
+        // The server and the watcher have to agree on it.
+        expect(RealtimeEventBus::createWorker(static fn() => null)->getSocketName())->toBe('text://127.0.0.1:' . $expected);
+
+        $listener = stream_socket_server('tcp://127.0.0.1:' . $expected);
+        RealtimeEventBus::publish(str_repeat('a', 32));
+        $message = fgets(stream_socket_accept($listener, 1));
+        expect(RealtimeEventBus::validate(trim($message)))->toBe(['id' => str_repeat('a', 32)]);
+    } finally {
+        $settings->socketPort = $previous;
+
+        if (isset($listener)) {
+            fclose($listener);
+        }
+    }
+})->with([
+    'the default port' => [8085, 18085],
+    'another site' => [8086, 18086],
+    'the last port with room above it' => [55535, 65535],
+    'a port with no room above it' => [55536, 45536],
+]);
+
 it('accepts only signed and schema-valid local realtime events', function() {
     $identifier = LogFiles::identifier('/private/storage/logs/web.log');
     $message = RealtimeEventBus::create($identifier);

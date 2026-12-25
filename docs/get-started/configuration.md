@@ -54,6 +54,8 @@ Whether the Logs utility should open a WebSocket for live updates. Also requires
 **Type:** `int` · **Default:** `8085`
 
 Port for the WebSocket listener. The Control Panel browser always connects to `ws://127.0.0.1` on this port, which limits the built-in client to a listener reachable on the user's own machine.
+
+Timber's two real-time commands also talk to each other on a second port, 10,000 above this one (`18085` by default), or 10,000 below it when `socketPort` is higher than `55535`. If you run more than one site on the same machine, give each its own `socketPort`. Restart both commands after changing it.
 :::
 
 ::: reference
