@@ -16,6 +16,8 @@ The [`includedLogFiles`](docs:get-started/configuration#includedlogfiles) and [`
 
 Log entries can hold passwords, API keys, tokens and session cookies. Before an entry reaches the client, Timber replaces values like these with bullets (•). A value is masked when it’s stored under a name Craft treats as sensitive, such as one containing `key`, `password`, `secret` or `token` (Craft’s `sensitiveKeywords`), or under a request credential such as an `Authorization` header, a cookie or a session ID. Timber looks for these names in JSON, PHP array dumps, `print_r()` output, headers and `name=value` pairs such as query strings.
 
+It also masks the codes in sign-in and account links, and the private part of Slack, Discord, Zapier, Make and Microsoft Teams webhook addresses.
+
 Timber also masks passwords in URLs, so `mysql://craft:secret@db` reaches the client as `mysql://craft:••••••@db`. The values of sensitive environment variables, the database password and Craft’s security key are masked wherever they appear in a message, including inside stack traces, as long as they’re at least six characters long. Shorter values would match ordinary words, so they’re only masked where a sensitive name appears beside them.
 
 Masking works by recognising patterns in text, so it can’t catch everything. A secret logged without a recognisable name beside it, such as a token in the middle of a sentence, is still shown. Treat a connected client like any other person you’d give access to your logs. Searches only match the masked text, which means a client can’t search for a secret to confirm it appears in a log.

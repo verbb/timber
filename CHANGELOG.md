@@ -2,7 +2,12 @@
 
 ## Unreleased
 
+### Changed
+- Change the Logs utility and log downloads to hide passwords, tokens and other sensitive values from people who aren’t admins.
+- Change MCP log searches to also hide sign-in codes, webhook addresses, and names such as `DB_PASSWD` and `REDIS_AUTH`.
+
 ### Fixed
+- Fix a medium-severity information disclosure vulnerability.
 - Fix the Logs utility and Craft’s user permission screens failing when `storage/logs` contains a folder that PHP can’t open.
 - Fix the log file picker showing no selection, or ignoring the file picked, after its text is cleared.
 - Fix ticking or unticking a level or category during a search also changing the filters for values the search had left out.

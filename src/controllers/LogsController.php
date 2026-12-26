@@ -3,6 +3,7 @@ namespace verbb\timber\controllers;
 
 use verbb\timber\Timber;
 use verbb\timber\helpers\LogFiles;
+use verbb\timber\helpers\LogRedactor;
 
 use Craft;
 use craft\helpers\App;
@@ -84,6 +85,16 @@ class LogsController extends Controller
             throw new ServerErrorHttpException($e->getMessage(), 0, $e);
         }
 
+        $redactor = LogRedactor::isRequiredFor(static::currentUser()) ? new LogRedactor() : null;
+
+        // Checking every entry is slow for a large log, so it's left until an entry matches or is shown. The order of
+        // the entries, or a search for bullets, would otherwise be based on the hidden values.
+        $redactFirst = $redactor && (preg_match('/message|context/i', (string)json_encode($orderBy)) || (is_string($search) && str_contains($search, '•')));
+
+        if ($redactFirst) {
+            $logQuery->from(array_map($redactor->redactEntry(...), $logQuery->from));
+        }
+
         $logQuery->orderBy($orderBy);
 
         // Parse/filter/sort once from the cached bounded window. The previous query
@@ -111,10 +122,15 @@ class LogsController extends Controller
                 }
             }
 
-            // The parser stores escaped HTML; users search the text they actually see.
-            if (is_string($search) && $search !== ''
-                && mb_stripos(htmlspecialchars_decode($log['message'], ENT_QUOTES), $search) === false) {
-                continue;
+            if (is_string($search) && $search !== '') {
+                if (!$this->_matchesSearch($log, $search)) {
+                    continue;
+                }
+
+                // Finding an entry by a hidden value would confirm what it is.
+                if ($redactor && !$redactFirst && !$this->_matchesSearch($redactor->redactEntry($log), $search)) {
+                    continue;
+                }
             }
 
             $level = $log['level'] ?? null;
@@ -159,6 +175,10 @@ class LogsController extends Controller
         $offset = $page * $limit;
         $logs = array_slice($filteredLogs, $offset, $limit);
 
+        if ($redactor && !$redactFirst) {
+            $logs = array_map($redactor->redactEntry(...), $logs);
+        }
+
         return $this->asJson([
             'logs' => $logs,
             'info' => $logInfo,
@@ -195,6 +215,10 @@ class LogsController extends Controller
         }
 
         $logFile = LogFiles::resolveCatalogPath($logFile);
+
+        if ($logFile !== null && LogRedactor::isRequiredFor($currentUser)) {
+            return $this->_sendRedactedLog($logFile);
+        }
 
         if ($logFile === null || ($file = LogFiles::openForReading($logFile)) === false) {
             throw new ServerErrorHttpException(Craft::t('timber', 'Unable to read the log file. Check its permissions and try again.'));
@@ -242,6 +266,7 @@ class LogsController extends Controller
         $zip = new ZipArchive();
         $zipOpened = false;
         $stagedPaths = [];
+        $redact = LogRedactor::isRequiredFor($currentUser);
 
         try {
             if ($zip->open($zipPath, ZipArchive::CREATE) !== true) {
@@ -271,16 +296,22 @@ class LogsController extends Controller
 
                 $stagedPaths[] = $stagedPath;
 
-                if (($staged = @fopen($stagedPath, 'wb')) === false) {
-                    fclose($source);
-
-                    throw new Exception('Cannot stage log for archive: ' . basename($file['path']));
-                }
-
                 $remainingBytes = self::MAX_DOWNLOAD_BYTES - $copiedBytes;
-                $copied = stream_copy_to_stream($source, $staged, $remainingBytes + 1);
-                fclose($source);
-                fclose($staged);
+
+                if ($redact) {
+                    fclose($source);
+                    $copied = Timber::$plugin->getService()->copyRedactedLog($path, $stagedPath, $remainingBytes) ?? $remainingBytes + 1;
+                } else {
+                    if (($staged = @fopen($stagedPath, 'wb')) === false) {
+                        fclose($source);
+
+                        throw new Exception('Cannot stage log for archive: ' . basename($file['path']));
+                    }
+
+                    $copied = stream_copy_to_stream($source, $staged, $remainingBytes + 1);
+                    fclose($source);
+                    fclose($staged);
+                }
 
                 if ($copied === false || ($copiedBytes += $copied) > self::MAX_DOWNLOAD_BYTES) {
                     throw new Exception('Log archive exceeded its size limit while being created.');
@@ -414,6 +445,51 @@ class LogsController extends Controller
 
     // Private Methods
     // =========================================================================
+
+    private function _matchesSearch(array $log, string $search): bool
+    {
+        // The parser stores escaped HTML; users search the text they actually see.
+        return mb_stripos(htmlspecialchars_decode($log['message'], ENT_QUOTES), $search) !== false;
+    }
+
+    private function _sendRedactedLog(string $logFile): Response
+    {
+        App::maxPowerCaptain();
+
+        $tempPath = Craft::$app->getPath()->getTempPath();
+        $this->_removeAbandonedDownloads($tempPath);
+        $copyPath = $tempPath . '/timber-log-' . StringHelper::UUID();
+
+        try {
+            $copied = Timber::$plugin->getService()->copyRedactedLog($logFile, $copyPath, self::MAX_DOWNLOAD_BYTES);
+        } catch (Throwable $e) {
+            FileHelper::unlink($copyPath);
+
+            throw new ServerErrorHttpException(Craft::t('timber', 'Unable to read the log file. Check its permissions and try again.'), 0, $e);
+        }
+
+        if ($copied === null) {
+            FileHelper::unlink($copyPath);
+
+            throw new BadRequestHttpException(Craft::t('timber', 'This log is too large to download with its sensitive values hidden. Ask an admin to download it.'));
+        }
+
+        $file = @fopen($copyPath, 'rb');
+
+        if ($file === false) {
+            throw new ServerErrorHttpException(Craft::t('timber', 'Unable to read the log file. Check its permissions and try again.'));
+        }
+
+        $response = $this->response->sendStreamAsFile($file, basename($logFile), [
+            'fileSize' => fstat($file)['size'] ?? 0,
+            'mimeType' => 'text/plain',
+        ]);
+        $response->on(Response::EVENT_AFTER_SEND, static function() use ($copyPath): void {
+            FileHelper::unlink($copyPath);
+        });
+
+        return $response;
+    }
 
     /**
      * In dev mode, Craft adds Info entries to the web log for every request. With that log open, loading it would

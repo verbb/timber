@@ -3,6 +3,7 @@ namespace verbb\timber\integrations;
 
 use verbb\timber\Timber;
 use verbb\timber\helpers\LogFiles;
+use verbb\timber\helpers\LogRedactor;
 use verbb\timber\models\Settings;
 use verbb\timber\utilities\LogUtility;
 
@@ -10,11 +11,8 @@ use Craft;
 use craft\helpers\ArrayHelper;
 use craft\helpers\ProjectConfig as ProjectConfigHelper;
 use craft\mcp\McpActor;
-use craft\mcp\SensitiveValues;
 use craft\mcp\attributes\RequiresAdmin;
 use craft\services\ProjectConfig;
-
-use yii\helpers\Inflector;
 
 use DateTimeImmutable;
 use RuntimeException;
@@ -44,8 +42,6 @@ class LogMcpTools
     private const MAX_SOURCE_FILES = 10;
     private const MAX_CATEGORY_FACETS = 50;
     private const MERGE_BATCH = 1000;
-    private const MAX_PAIR_DEPTH = 20;
-    private const MIN_SECRET_LENGTH = 6;
 
     // Matches Service::MAX_PARSED_ENTRIES, the point where a parse stops keeping older entries.
     private const MAX_PARSED_ENTRIES = 100_000;
@@ -56,7 +52,7 @@ class LogMcpTools
 
     private static ?array $_savedSettings = null;
 
-    private ?array $_knownSecrets = null;
+    private LogRedactor $_redactor;
 
 
     // Public Methods
@@ -64,8 +60,8 @@ class LogMcpTools
 
     public function __construct(
         private McpActor $_actor,
-        private SensitiveValues $_sensitiveValues,
     ) {
+        $this->_redactor = new LogRedactor();
     }
 
     #[McpTool(
@@ -425,7 +421,7 @@ class LogMcpTools
         $context = $log['context'] ?? null;
 
         if (is_string($context) && $context !== '') {
-            $entry['context'] = mb_substr($this->_redact($context), 0, $messageLength);
+            $entry['context'] = mb_substr($this->_redactor->redact($context), 0, $messageLength);
         }
 
         return $entry;
@@ -434,165 +430,7 @@ class LogMcpTools
     private function _message(array $log): string
     {
         // The parser escapes messages for the control panel. Clients get the text as it was logged.
-        return $this->_redact(rtrim(htmlspecialchars_decode((string)($log['message'] ?? ''), ENT_QUOTES)));
-    }
-
-    /**
-     * Masks credentials in free-form log text. Values under keys Craft considers sensitive (its
-     * `sensitiveKeywords`, through SensitiveValues) or that hold request credentials are masked in JSON, PHP
-     * array dumps, `print_r()` output, headers and `key=value` pairs. Known secret values, such as sensitive
-     * environment variables and the database password, are masked wherever they appear.
-     */
-    private function _redact(string $text): string
-    {
-        if ($text === '') {
-            return $text;
-        }
-
-        $secrets = $this->_knownSecrets();
-
-        if ($secrets !== []) {
-            // strtr() tries every length up to the longest secret, which is slow with a private key among them.
-            $text = str_replace(array_keys($secrets), $secrets, $text);
-        }
-
-        // Authorization and cookie headers: mask the rest of the line, as schemes like Bearer come before the credential.
-        $text = preg_replace_callback(
-            '/\b((?:Proxy-)?Authorization|(?:Set-)?Cookie)([ \t]*:[ \t]*)([^\r\n]+)/i',
-            fn(array $match): string => $match[1] . $match[2] . $this->_mask($match[3]),
-            $text,
-        ) ?? $text;
-
-        $text = preg_replace_callback(
-            '/\b(Bearer[ \t]+)([A-Za-z0-9\-._~+\/]+=*)/',
-            fn(array $match): string => $match[1] . $this->_mask($match[2]),
-            $text,
-        ) ?? $text;
-
-        // Passwords in URLs and DSNs, such as mysql://user:secret@host.
-        $text = preg_replace_callback(
-            '/\b([a-z][a-z0-9+.\-]*:\/\/[^\s:\/@]+:)([^\s@\/]+)(@)/i',
-            fn(array $match): string => $match[1] . $this->_mask($match[2]) . $match[3],
-            $text,
-        ) ?? $text;
-
-        // JSON: "apiKey": "value"
-        $text = preg_replace_callback(
-            '/"([^"\\\\\r\n]{1,100})"(\s*:\s*)"((?:[^"\\\\\r\n]|\\\\.)*)"/',
-            fn(array $match): string => '"' . $match[1] . '"' . $match[2] . '"' . $this->_redactValue($match[1], $match[3]) . '"',
-            $text,
-        ) ?? $text;
-
-        // PHP arrays: 'password' => 'value'
-        $text = preg_replace_callback(
-            '/([\'"])([^\'"\r\n]{1,100})\1(\s*=>\s*)([\'"])((?:\\\\.|(?!\4)[^\\\\\r\n])*)\4/',
-            fn(array $match): string => $match[1] . $match[2] . $match[1] . $match[3] . $match[4] . $this->_redactValue($match[2], $match[5]) . $match[4],
-            $text,
-        ) ?? $text;
-
-        // print_r(): [password] => value
-        $text = preg_replace_callback(
-            '/\[([^\]\'"\r\n]{1,100})\](\s*=>[ \t]*)(?!Array\b)([^\r\n]+)/',
-            fn(array $match): string => '[' . $match[1] . ']' . $match[2] . $this->_redactValue($match[1], $match[3]),
-            $text,
-        ) ?? $text;
-
-        return $this->_redactPairs($text);
-    }
-
-    /** Query strings, headers and other pairs: token=value, X-Api-Key: value */
-    private function _redactPairs(string $text, int $depth = 0): string
-    {
-        return preg_replace_callback(
-            '/(?<![\w\-])([A-Za-z_][\w.\-]{0,99})([ \t]*[=:][ \t]*)(?![=>\/])("[^"\r\n]*"|\'[^\'\r\n]*\'|[^\s&,;\'"<>)\]}]+)/',
-            function(array $match) use ($depth): string {
-                $value = $match[3];
-
-                if ($match[2] === ':') {
-                    // A second colon is a static call, such as Token::refresh(). Its arguments can still hold pairs.
-                    // Real calls don't nest this way, so mask the rest if it goes on, before it exhausts the stack.
-                    if ($value[0] === ':') {
-                        $rest = substr($value, 1);
-
-                        return $match[1] . '::' . ($depth < self::MAX_PAIR_DEPTH ? $this->_redactPairs($rest, $depth + 1) : $this->_mask($rest));
-                    }
-
-                    // Keep line numbers in stack traces, such as Session.php:153.
-                    if (preg_match('/\.(?:php|twig|html?|js|ts|css)$/i', $match[1]) && preg_match('/^\d+(?::\d+)?[.:]?$/', $value)) {
-                        return $match[0];
-                    }
-                }
-
-                $quote = in_array($value[0], ['"', "'"], true) ? $value[0] : '';
-                $inner = $quote !== '' ? substr($value, 1, -1) : $value;
-
-                return $match[1] . $match[2] . $quote . $this->_redactValue($match[1], $inner) . $quote;
-            },
-            $text,
-        ) ?? $text;
-    }
-
-    private function _redactValue(string $key, string $value): string
-    {
-        if ($value === '' || preg_match('/^•+$/u', $value)) {
-            return $value;
-        }
-
-        $redacted = $this->_sensitiveValues->redact($value, $key);
-
-        if ($redacted !== $value) {
-            return (string)$redacted;
-        }
-
-        return $this->_isCredentialKey($key) ? $this->_mask($value) : $value;
-    }
-
-    /**
-     * Request credentials that Craft's sensitive keywords don't name, such as Authorization headers, session
-     * and identity cookies, and CSRF values.
-     */
-    private function _isCredentialKey(string $key): bool
-    {
-        return (bool)preg_match('/\b(authorization|cookie|session|sessid|phpsessid|csrf|identity|credentials?|dsn)\b/', Inflector::camel2words($key, false));
-    }
-
-    private function _knownSecrets(): array
-    {
-        if ($this->_knownSecrets !== null) {
-            return $this->_knownSecrets;
-        }
-
-        $values = [];
-
-        foreach ([$_SERVER, $_ENV, getenv()] as $variables) {
-            foreach ($variables as $key => $value) {
-                if (is_string($key) && is_string($value) && $this->_redactValue($key, $value) !== $value) {
-                    $values[] = $value;
-                }
-            }
-        }
-
-        $values[] = Craft::$app->getConfig()->getDb()->password;
-        $values[] = Craft::$app->getConfig()->getGeneral()->securityKey;
-
-        $secrets = [];
-
-        // Short values such as a local "db" password would mask ordinary words, so they rely on key matching.
-        foreach ($values as $value) {
-            if (is_string($value) && mb_strlen($value) >= self::MIN_SECRET_LENGTH) {
-                $secrets[$value] = $this->_mask($value);
-            }
-        }
-
-        // Replace the longest first, in case one secret contains another.
-        uksort($secrets, static fn(int|string $a, int|string $b): int => strlen((string)$b) <=> strlen((string)$a));
-
-        return $this->_knownSecrets = $secrets;
-    }
-
-    private function _mask(string $value): string
-    {
-        return str_repeat('•', mb_strlen($value));
+        return $this->_redactor->redact(rtrim(htmlspecialchars_decode((string)($log['message'] ?? ''), ENT_QUOTES)));
     }
 
     private function _time(?string $value, string $name, bool $endOfDay): ?float

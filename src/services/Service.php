@@ -5,6 +5,7 @@ use verbb\timber\Timber;
 use verbb\timber\helpers\LogFiles;
 use verbb\timber\helpers\LogParser;
 use verbb\timber\helpers\LogQueryProcessor;
+use verbb\timber\helpers\LogRedactor;
 
 use Craft;
 use craft\base\Component;
@@ -22,6 +23,8 @@ class Service extends Component
 
     private const MAX_PARSED_ENTRIES = 100_000;
     private const MAX_CACHED_READ_BYTES = 8_388_608;
+    private const REDACT_BYTES = 1_048_576;
+    private const MAX_REDACT_LINE_BYTES = 8_388_608;
 
 
     // Public Methods
@@ -134,6 +137,97 @@ class Service extends Component
         }
 
         return $this->parseLogEntries($logs, $logFile);
+    }
+
+    /**
+     * Copy a log with its sensitive values hidden, a part at a time as logs can be larger than PHP's memory limit.
+     * An archive is copied as an archive.
+     *
+     * @return int|null The number of uncompressed bytes read, or null if there are more than `$maxBytes`.
+     */
+    public function copyRedactedLog(string $logFile, string $targetPath, int $maxBytes): ?int
+    {
+        $previous = $this->_requireCatalogRead;
+        $this->_requireCatalogRead = true;
+
+        try {
+            [$readLine, $close] = $this->openLogFile($logFile);
+        } finally {
+            $this->_requireCatalogRead = $previous;
+        }
+
+        if ($readLine === null) {
+            throw new RuntimeException(Craft::t('timber', 'Unable to read the log file. Check its permissions and try again.'));
+        }
+
+        // Writing without compression leaves a plain file.
+        $target = @gzopen($targetPath, LogFiles::isCompressed($logFile) ? 'wb6' : 'wbT');
+
+        if ($target === false) {
+            $close();
+
+            throw new RuntimeException('Cannot write a copy of the log: ' . basename($logFile));
+        }
+
+        $redactor = new LogRedactor();
+        $lineStart = LogParser::lineStartPattern($logFile);
+        $bytesRead = 0;
+        $text = '';
+
+        $write = static function(string $text) use ($target, $redactor, $logFile): void {
+            $text = $redactor->redact($text);
+
+            if (gzwrite($target, $text) !== strlen($text)) {
+                throw new RuntimeException('Cannot write a copy of the log: ' . basename($logFile));
+            }
+        };
+
+        try {
+            while (true) {
+                $line = '';
+                $tooLong = false;
+
+                while (($chunk = $readLine(8193)) !== false) {
+                    $bytesRead += strlen($chunk);
+
+                    if ($bytesRead > $maxBytes) {
+                        return null;
+                    }
+
+                    // A value can't be recognized without its name, so a line has to be checked whole or left out.
+                    $tooLong = $tooLong || strlen($line) + strlen($chunk) > self::MAX_REDACT_LINE_BYTES;
+                    $line = $tooLong ? '' : $line . $chunk;
+
+                    if (str_ends_with($chunk, "\n")) {
+                        break;
+                    }
+                }
+
+                if ($tooLong) {
+                    $line = Craft::t('timber', '[This line is too long to check for sensitive values, so it was left out.]') . "\n";
+                }
+
+                if ($line === '') {
+                    break;
+                }
+
+                // Split between entries where possible, as a value can run over several lines.
+                if ($text !== '' && (strlen($text) >= self::REDACT_BYTES * 4
+                    || (strlen($text) >= self::REDACT_BYTES && preg_match($lineStart, $line)))) {
+                    $write($text);
+                    $text = '';
+                }
+
+                $text .= $line;
+            }
+
+            $write($text);
+        } finally {
+            $close();
+            gzclose($target);
+        }
+
+        return $bytesRead;
     }
 
 

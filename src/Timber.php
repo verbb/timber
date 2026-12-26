@@ -94,10 +94,12 @@ class Timber extends Plugin
     {
         Event::on(UserPermissions::class, UserPermissions::EVENT_REGISTER_PERMISSIONS, function(RegisterUserPermissionsEvent $event) {
             $nested = [];
+            $warning = Craft::t('timber', 'Logs can hold personal data and sign-in details. Timber hides passwords, tokens and other sensitive values from anyone who isn’t an admin, but it can’t recognize every one.');
 
             foreach (LogFiles::discoverStems() as $stem) {
                 $nested[LogFiles::viewPermission($stem)] = [
                     'label' => Craft::t('timber', 'View “{file}” logs', ['file' => $stem]),
+                    'warning' => $warning,
                 ];
             }
 
@@ -107,6 +109,7 @@ class Timber extends Plugin
                     'timber-viewLogs' => [
                         'label' => Craft::t('timber', 'View all log files'),
                         'info' => Craft::t('timber', 'Includes log files created later. Leave this unchecked and enable specific files to restrict a user group.'),
+                        'warning' => $warning,
                     ],
                 ] + $nested + [
                     'timber-download' => ['label' => Craft::t('timber', 'Download logs')],

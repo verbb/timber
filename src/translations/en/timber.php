@@ -24,6 +24,7 @@ return [
   'Log File:' => 'Log File:',
   'Log file' => 'Log file',
   'Logs' => 'Logs',
+  'Logs can hold personal data and sign-in details. Timber hides passwords, tokens and other sensitive values from anyone who isn’t an admin, but it can’t recognize every one.' => 'Logs can hold personal data and sign-in details. Timber hides passwords, tokens and other sensitive values from anyone who isn’t an admin, but it can’t recognize every one.',
   'Message' => 'Message',
   'No log files available' => 'No log files available',
   'No log files match' => 'No log files match',
@@ -42,6 +43,7 @@ return [
   'Timber' => 'Timber',
   'Try a different search or filter, or clear them to see every entry.' => 'Try a different search or filter, or clear them to see every entry.',
   'Time' => 'Time',
+  'This log is too large to download with its sensitive values hidden. Ask an admin to download it.' => 'This log is too large to download with its sensitive values hidden. Ask an admin to download it.',
   'This log file is no longer available. It may have been deleted or rotated.' => 'This log file is no longer available. It may have been deleted or rotated.',
   'User not authorized to delete log.' => 'User not authorized to delete log.',
   'User not authorized to download log.' => 'User not authorized to download log.',
@@ -51,5 +53,6 @@ return [
   'View “{file}” logs' => 'View “{file}” logs',
   'WebSocket Port' => 'WebSocket Port',
   'Whether to enable real-time updates for logs.' => 'Whether to enable real-time updates for logs.',
+  '[This line is too long to check for sensitive values, so it was left out.]' => '[This line is too long to check for sensitive values, so it was left out.]',
   '{num} new logs available, click to load' => '{num} new logs available, click to load',
 ];

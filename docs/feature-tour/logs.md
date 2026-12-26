@@ -35,7 +35,7 @@ Real-time watching is limited to active `.log` files; see [Real-Time Logs](docs:
 
 ## Permissions
 
-Timber provides User permissions for certain features. Non-admin users need access to the Logs utility and either **View all log files** or a file-specific log permission to view logs. You can also control who can download or delete log files with separate permissions. [Permissions](docs:feature-tour/permissions) lists each one.
+Timber provides User permissions for certain features. Non-admin users need access to the Logs utility and either **View all log files** or a file-specific log permission to view logs. You can also control who can download or delete log files with separate permissions. [Permissions](docs:feature-tour/permissions) lists each one, and the sensitive values Timber hides from people who aren't admins.
 
 To restrict **which** log files a user group can see, leave **View all log files** unchecked and enable the file-specific permissions for specific files (`web`, `queue`, `phperrors`, and any plugin logs currently on disk). Dated files like `web-2026-08-19.log` are grouped under `web`. Users with **View all log files** continue to see new log files as they appear.
 
@@ -59,5 +59,6 @@ The following limits keep viewing and downloading logs manageable:
 - Results are paginated, with a configurable page size and an independent maximum.
 - An uncompressed file larger than `maxLogReadBytes` is parsed from a tail window instead of from its beginning. The default window is 50 MiB.
 - Download all is limited to 250 visible files and 1 GiB of source data per archive.
+- For people who aren't admins, a single download is limited to 1 GiB of uncompressed data, because Timber checks the whole file for sensitive values first. That can take a minute or more for a very large log. Lines longer than 8 MiB are left out.
 
 When a file uses the tail window, older entries outside that window do not appear in Timber. Download the file or use server-side log tooling when you need its complete history. Gzip archives are read from the beginning and stop after the same uncompressed byte budget, so newer entries outside that window are omitted. Rotate logs regularly to keep individual files manageable.

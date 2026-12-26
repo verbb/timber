@@ -20,4 +20,8 @@ Everyone using Timber needs the **Logs** utility permission and at least one vie
 
 Admins can read, download and delete every log that the `includedLogFiles` and `excludedLogFiles` settings allow. Those settings apply to everyone, admins included, and permissions then narrow the list further for everyone else. Timber's settings are only available to admins.
 
-Log files can hold personal data, request details and secrets, so give view permissions only to the people who need them, and prefer per-file permissions where a whole-site view isn't needed. Deleting a log can't be undone, so keep **Delete logs** for whoever looks after the server. The [Logs](docs:feature-tour/logs) page covers the utility and the include and exclude settings.
+## Sensitive Values
+
+Timber hides passwords, tokens, session cookies and other sensitive values from anyone who isn't an admin, and shows bullets (•) in their place. This applies to the entries in the Logs utility and to downloaded files. Searching for a hidden value finds nothing. Admins see logs as they were written. Timber recognises these values the same way as [for AI clients](docs:integrations/mcp#masked-values).
+
+Hiding them works by recognising patterns in text, so it can't catch everything. Logs can also hold personal data and request details that aren't hidden. Give view permissions only to the people who need them, and prefer per-file permissions where a whole-site view isn't needed. Deleting a log can't be undone, so keep **Delete logs** for whoever looks after the server. The [Logs](docs:feature-tour/logs) page covers the utility and the include and exclude settings.
