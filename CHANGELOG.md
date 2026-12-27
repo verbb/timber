@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Changed
-- Update Plugin Kit to 2.6.1 and the frontend build toolchain to Vite 8.3.8.
+- Update Plugin Kit to 2.6.2 and the frontend build toolchain to Vite 8.4.6.
 - Change the Logs utility and log downloads to hide passwords, tokens and other sensitive values from people who aren’t admins.
 - Change MCP log searches to also hide sign-in codes, webhook addresses, and names such as `DB_PASSWD` and `REDIS_AUTH`.
 
