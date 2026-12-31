@@ -4,6 +4,9 @@ namespace verbb\timber\realtime;
 use PHPSocketIO\Socket;
 use PHPSocketIO\SocketIO;
 
+use AllowDynamicProperties;
+
+#[AllowDynamicProperties]
 class AuthenticatedSocketIO extends SocketIO
 {
     // Public Methods

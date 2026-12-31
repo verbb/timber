@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Fix code that’s deprecated in PHP 8.2 and later.
+
 ## 2.3.0 - 2026-12-28
 
 ### Changed
